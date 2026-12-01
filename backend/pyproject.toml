@@ -1,0 +1,30 @@
+[project]
+name = "finsystems-backend"
+version = "0.1.0"
+description = "Personal Financial Analysis System: A/H Real-time Market, Macro, DCF Valuation & Quantitative Backtesting"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "duckdb>=1.1.0",
+    "pydantic>=2.9.0",
+    "pydantic-settings>=2.5.0",
+    "httpx>=0.27.0",
+    "pandas>=2.2.0",
+    "numpy>=2.0.0",
+    "scipy>=1.14.0",
+    "akshare>=1.15.0",
+    "apscheduler>=3.10.4",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "pyinstaller>=6.10.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+asyncio_default_fixture_loop_scope = "function"
+

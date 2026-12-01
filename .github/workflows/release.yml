@@ -1,0 +1,172 @@
+name: Release & Package Desktop on PR Merge
+
+on:
+  pull_request:
+    types: [closed]
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "指定发布版本号 (例如 v0.1.0，留空则自动递增)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  prepare-release:
+    name: Calculate Release Version
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.calc_ver.outputs.tag }}
+      version: ${{ steps.calc_ver.outputs.version }}
+      commit_sha: ${{ steps.calc_ver.outputs.commit_sha }}
+    steps:
+      - name: Checkout merged main branch with full tags
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha || 'main' }}
+          fetch-depth: 0
+
+      - name: Compute next semantic version
+        id: calc_ver
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          PR_TITLE: ${{ github.event.pull_request.title || '' }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          python3 - << 'EOF'
+          import json, os, re, subprocess
+
+          commit_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          manual = os.environ.get("INPUT_VERSION", "").strip()
+          pr_title = os.environ.get("PR_TITLE", "").strip().lower()
+          try:
+              labels = [str(x).lower() for x in json.loads(os.environ.get("PR_LABELS") or "[]")]
+          except Exception:
+              labels = []
+
+          if manual:
+              ver = manual.lstrip("v")
+              tag = f"v{ver}"
+          else:
+              raw_tags = subprocess.check_output(["git", "tag", "--list", "v*"], text=True).splitlines()
+              semver_list = []
+              for t in raw_tags:
+                  m = re.match(r"^v(\d+)\.(\d+)\.(\d+)$", t.strip())
+                  if m:
+                      semver_list.append((int(m.group(1)), int(m.group(2)), int(m.group(3))))
+              if not semver_list:
+                  ver = "0.1.0"
+              else:
+                  major, minor, patch = max(semver_list)
+                  if "major" in labels or "breaking" in labels or pr_title.startswith(("feat!:", "breaking:")):
+                      major, minor, patch = major + 1, 0, 0
+                  elif "minor" in labels or "enhancement" in labels or pr_title.startswith("feat"):
+                      minor, patch = minor + 1, 0
+                  else:
+                      patch += 1
+                  ver = f"{major}.{minor}.{patch}"
+              tag = f"v{ver}"
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"version={ver}\n")
+              fh.write(f"tag={tag}\n")
+              fh.write(f"commit_sha={commit_sha}\n")
+          print(f"Prepared release {tag} at commit {commit_sha}")
+          EOF
+
+  build-desktop:
+    name: Package Desktop (${{ matrix.os }})
+    needs: prepare-release
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout release commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare-release.outputs.commit_sha }}
+
+      - name: Setup uv & Python 3.12
+        uses: astral-sh/setup-uv@v4
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "backend/uv.lock"
+
+      - name: Stamp release version into desktop/package.json
+        shell: bash
+        env:
+          REL_VERSION: ${{ needs.prepare-release.outputs.version }}
+        run: |
+          uv run python -c "import json, os, pathlib; p = pathlib.Path('desktop/package.json'); d = json.loads(p.read_text('utf-8')); d['version'] = os.environ['REL_VERSION']; p.write_text(json.dumps(d, indent=2) + '\n', 'utf-8')"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+          cache-dependency-path: |
+            frontend/pnpm-lock.yaml
+            desktop/pnpm-lock.yaml
+
+      - name: Install Backend, UI, and Electron dependencies
+        shell: bash
+        run: |
+          cd backend && uv sync --python 3.12
+          cd ../frontend && pnpm install --frozen-lockfile
+          cd ../desktop && pnpm install --frozen-lockfile
+
+      - name: Build Frozen Python Engine & Native Installer (.dmg / .exe)
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          uv run --directory backend python ../scripts/package_desktop.py
+
+      - name: Upload Installer Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-packages-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            desktop/dist/*.dmg
+            desktop/dist/*.zip
+            desktop/dist/*.exe
+
+  publish-release:
+    name: Create GitHub Release & Upload Packages
+    needs: [prepare-release, build-desktop]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download macOS & Windows Installer Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: List Release Assets
+        run: ls -lh release-assets/
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare-release.outputs.tag }}
+          name: "FinSystems ${{ needs.prepare-release.outputs.tag }}"
+          target_commitish: ${{ needs.prepare-release.outputs.commit_sha }}
+          generate_release_notes: true
+          files: |
+            release-assets/*.dmg
+            release-assets/*.zip
+            release-assets/*.exe
