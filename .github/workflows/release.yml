@@ -195,7 +195,11 @@ jobs:
         env:
           REL_VERSION: ${{ needs.prepare-release.outputs.version }}
         run: |
-          python3 -c 'import os, pathlib; pathlib.Path("backend/app/core/version.py").write_text(f"APP_VERSION = \"{os.environ[\"REL_VERSION\"]}\"\n", "utf-8")'
+          python3 - << 'EOF'
+          import os, pathlib
+          ver = os.environ["REL_VERSION"]
+          pathlib.Path("backend/app/core/version.py").write_text(f'APP_VERSION = "{ver}"\n', "utf-8")
+          EOF
 
       - name: Setup pnpm & Node.js 22
         uses: pnpm/action-setup@v4
