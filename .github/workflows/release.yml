@@ -5,6 +5,9 @@ on:
     types: [closed]
     branches:
       - main
+  push:
+    tags:
+      - "v*"
   workflow_dispatch:
     inputs:
       version:
@@ -18,23 +21,25 @@ permissions:
 jobs:
   prepare-release:
     name: Calculate Release Version
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.calc_ver.outputs.tag }}
       version: ${{ steps.calc_ver.outputs.version }}
       commit_sha: ${{ steps.calc_ver.outputs.commit_sha }}
     steps:
-      - name: Checkout merged main branch with full tags
+      - name: Checkout merged main branch or release tag
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha || 'main' }}
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.ref }}
           fetch-depth: 0
 
       - name: Compute next semantic version
         id: calc_ver
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
           PR_TITLE: ${{ github.event.pull_request.title || '' }}
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: |
@@ -43,6 +48,8 @@ jobs:
 
           commit_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
           manual = os.environ.get("INPUT_VERSION", "").strip()
+          ref_type = os.environ.get("REF_TYPE", "").strip()
+          ref_name = os.environ.get("REF_NAME", "").strip()
           pr_title = os.environ.get("PR_TITLE", "").strip().lower()
           try:
               labels = [str(x).lower() for x in json.loads(os.environ.get("PR_LABELS") or "[]")]
@@ -52,6 +59,9 @@ jobs:
           if manual:
               ver = manual.lstrip("v")
               tag = f"v{ver}"
+          elif ref_type == "tag" and ref_name.startswith("v"):
+              ver = ref_name.lstrip("v")
+              tag = ref_name
           else:
               raw_tags = subprocess.check_output(["git", "tag", "--list", "v*"], text=True).splitlines()
               semver_list = []
@@ -105,7 +115,7 @@ jobs:
         env:
           REL_VERSION: ${{ needs.prepare-release.outputs.version }}
         run: |
-          uv run python -c "import json, os, pathlib; p = pathlib.Path('desktop/package.json'); d = json.loads(p.read_text('utf-8')); d['version'] = os.environ['REL_VERSION']; p.write_text(json.dumps(d, indent=2) + '\n', 'utf-8')"
+          uv run --no-project python -c "import json, os, pathlib; p = pathlib.Path('desktop/package.json'); d = json.loads(p.read_text('utf-8')); d['version'] = os.environ['REL_VERSION']; p.write_text(json.dumps(d, indent=2) + '\n', 'utf-8')"
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4

@@ -65,7 +65,9 @@ def build_python_engine() -> None:
         "apscheduler",
         "--collect-submodules",
         "duckdb",
-        "--collect-all",
+        "--hidden-import",
+        "akshare",
+        "--collect-data",
         "akshare",
         "app/desktop_entry.py",
     ]
