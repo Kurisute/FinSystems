@@ -26,6 +26,7 @@
   "build": {
     "appId": "com.finsystems.desktop",
     "productName": "FinSystems",
+    "afterPack": "scripts/afterPack.cjs",
     "asar": true,
     "files": [
       "src/**/*",

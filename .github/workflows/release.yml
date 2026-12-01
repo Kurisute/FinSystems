@@ -176,6 +176,13 @@ jobs:
           name: "FinSystems ${{ needs.prepare-release.outputs.tag }}"
           target_commitish: ${{ needs.prepare-release.outputs.commit_sha }}
           generate_release_notes: true
+          body: |
+            ### 安装说明
+            - **Windows**: 下载 `FinSystems-Setup-*-x64.exe` 安装，或直接运行免安装版 `FinSystems-Portable-*-x64.exe`。
+            - **macOS (Apple Silicon)**: 将 `FinSystems.app` 拖入 `/Applications` 后，因未配置付费 Apple 公证，首次打开前请在终端执行一次去除浏览器下载隔离标记：
+              ```bash
+              xattr -cr /Applications/FinSystems.app
+              ```
           files: |
             release-assets/*.dmg
             release-assets/*.zip
