@@ -14,6 +14,7 @@ from app.api.macro import router as macro_router
 from app.api.market import router as market_router, websocket_quotes_endpoint
 from app.api.valuation import router as valuation_router
 from app.core.config import settings
+from app.core.version import APP_VERSION
 from app.providers.macro_provider import macro_service
 from app.providers.market_provider import market_provider
 from app.storage.sqlite_store import sqlite_store
@@ -48,7 +49,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(
     title="FinSystems Personal Financial Analysis API",
-    version="0.1.0",
+    version=APP_VERSION,
     lifespan=lifespan,
 )
 
@@ -69,4 +70,4 @@ app.add_api_websocket_route("/ws/quotes", websocket_quotes_endpoint)
 
 @app.get("/api/health")
 async def health_check() -> dict[str, str]:
-    return {"status": "ok", "app": settings.app_name}
+    return {"status": "ok", "app": settings.app_name, "version": APP_VERSION}

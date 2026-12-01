@@ -13,6 +13,7 @@ import MarketWorkspace from "@/components/MarketWorkspace";
 import MacroWorkspace from "@/components/MacroWorkspace";
 import ValuationWorkspace from "@/components/ValuationWorkspace";
 import BacktestWorkspace from "@/components/BacktestWorkspace";
+import UpdateCenter from "@/components/UpdateCenter";
 
 type TabId = "market" | "macro" | "valuation" | "backtest";
 
@@ -65,23 +66,22 @@ export default function HomePage() {
               <TrendingUp className="h-4 w-4" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-base font-bold tracking-tight text-white">FinSystems</span>
                 <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-indigo-300">
-                  {desktopPlatform ? `Desktop · ${desktopPlatform}` : "Desktop v0.1"}
+                  {desktopPlatform ? `Desktop · ${desktopPlatform}` : "Desktop"}
                 </span>
                 {desktopPlatform && (
-                  <button
-                    onClick={() =>
-                      (
-                        window.finsystemsDesktop as unknown as { openDataDir?: () => void }
-                      )?.openDataDir?.()
-                    }
-                    className="inline-flex items-center gap-1 rounded border border-slate-700/80 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-slate-600 hover:text-white"
-                    title="在系统文件管理器中打开本地 DuckDB / SQLite 数据目录"
-                  >
-                    <FolderOpen className="h-2.5 w-2.5" /> 数据目录
-                  </button>
+                  <>
+                    <UpdateCenter />
+                    <button
+                      onClick={() => window.finsystemsDesktop?.openDataDir?.()}
+                      className="inline-flex items-center gap-1 rounded border border-slate-700/80 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-slate-600 hover:text-white"
+                      title="在系统文件管理器中打开本地 DuckDB / SQLite 数据目录"
+                    >
+                      <FolderOpen className="h-2.5 w-2.5" /> 数据目录
+                    </button>
+                  </>
                 )}
               </div>
               <p className="text-[11px] text-slate-400">

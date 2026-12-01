@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "指定发布版本号 (例如 v0.1.0，留空则自动递增)"
+        description: "指定发布版本号 (例如 v0.2.0，留空则自动递增)"
         required: false
         type: string
 
@@ -27,6 +27,7 @@ jobs:
       tag: ${{ steps.calc_ver.outputs.tag }}
       version: ${{ steps.calc_ver.outputs.version }}
       commit_sha: ${{ steps.calc_ver.outputs.commit_sha }}
+      notes: ${{ steps.calc_ver.outputs.notes }}
     steps:
       - name: Checkout merged main branch or release tag
         uses: actions/checkout@v4
@@ -34,7 +35,7 @@ jobs:
           ref: ${{ github.event.pull_request.merge_commit_sha || github.ref }}
           fetch-depth: 0
 
-      - name: Compute next semantic version
+      - name: Compute next semantic version & changelog summary
         id: calc_ver
         env:
           INPUT_VERSION: ${{ inputs.version }}
@@ -50,11 +51,20 @@ jobs:
           manual = os.environ.get("INPUT_VERSION", "").strip()
           ref_type = os.environ.get("REF_TYPE", "").strip()
           ref_name = os.environ.get("REF_NAME", "").strip()
-          pr_title = os.environ.get("PR_TITLE", "").strip().lower()
+          pr_title = os.environ.get("PR_TITLE", "").strip()
+          pr_title_low = pr_title.lower()
           try:
               labels = [str(x).lower() for x in json.loads(os.environ.get("PR_LABELS") or "[]")]
           except Exception:
               labels = []
+
+          raw_tags = subprocess.check_output(["git", "tag", "--list", "v*"], text=True).splitlines()
+          semver_list = []
+          for t in raw_tags:
+              m = re.match(r"^v(\d+)\.(\d+)\.(\d+)$", t.strip())
+              if m:
+                  semver_list.append((int(m.group(1)), int(m.group(2)), int(m.group(3)), t.strip()))
+          semver_list.sort()
 
           if manual:
               ver = manual.lstrip("v")
@@ -63,29 +73,35 @@ jobs:
               ver = ref_name.lstrip("v")
               tag = ref_name
           else:
-              raw_tags = subprocess.check_output(["git", "tag", "--list", "v*"], text=True).splitlines()
-              semver_list = []
-              for t in raw_tags:
-                  m = re.match(r"^v(\d+)\.(\d+)\.(\d+)$", t.strip())
-                  if m:
-                      semver_list.append((int(m.group(1)), int(m.group(2)), int(m.group(3))))
               if not semver_list:
-                  ver = "0.1.0"
+                  ver = "0.2.0"
               else:
-                  major, minor, patch = max(semver_list)
-                  if "major" in labels or "breaking" in labels or pr_title.startswith(("feat!:", "breaking:")):
+                  major, minor, patch, _ = semver_list[-1]
+                  if "major" in labels or "breaking" in labels or pr_title_low.startswith(("feat!:", "breaking:")):
                       major, minor, patch = major + 1, 0, 0
-                  elif "minor" in labels or "enhancement" in labels or pr_title.startswith("feat"):
+                  elif "minor" in labels or "enhancement" in labels or pr_title_low.startswith("feat"):
                       minor, patch = minor + 1, 0
                   else:
                       patch += 1
                   ver = f"{major}.{minor}.{patch}"
               tag = f"v{ver}"
 
+          # Build concise release notes from recent commits since previous tag
+          prev_tags = [item[3] for item in semver_list if item[3] != tag]
+          if prev_tags:
+              log_range = f"{prev_tags[-1]}..HEAD"
+              commits = subprocess.check_output(["git", "log", log_range, "--pretty=format:• %s"], text=True).strip()
+          else:
+              commits = subprocess.check_output(["git", "log", "-n", "5", "--pretty=format:• %s"], text=True).strip()
+          notes = pr_title + ("\n" + commits if commits else "") if pr_title else (commits or f"FinSystems {tag} 版本更新")
+
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write(f"version={ver}\n")
               fh.write(f"tag={tag}\n")
               fh.write(f"commit_sha={commit_sha}\n")
+              fh.write("notes<<EOF_NOTES\n")
+              fh.write(notes[:1500] + "\n")
+              fh.write("EOF_NOTES\n")
           print(f"Prepared release {tag} at commit {commit_sha}")
           EOF
 
@@ -110,12 +126,22 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "backend/uv.lock"
 
-      - name: Stamp release version into desktop/package.json
+      - name: Stamp release version into desktop & backend
         shell: bash
         env:
           REL_VERSION: ${{ needs.prepare-release.outputs.version }}
         run: |
-          uv run --no-project python -c "import json, os, pathlib; p = pathlib.Path('desktop/package.json'); d = json.loads(p.read_text('utf-8')); d['version'] = os.environ['REL_VERSION']; p.write_text(json.dumps(d, indent=2) + '\n', 'utf-8')"
+          uv run --no-project python - << 'EOF'
+          import json, os, pathlib
+          ver = os.environ["REL_VERSION"]
+          pkg = pathlib.Path("desktop/package.json")
+          d = json.loads(pkg.read_text("utf-8"))
+          d["version"] = ver
+          pkg.write_text(json.dumps(d, indent=2) + "\n", "utf-8")
+
+          ver_py = pathlib.Path("backend/app/core/version.py")
+          ver_py.write_text(f'"""Application bundle semantic version."""\n\nAPP_VERSION = "{ver}"\n', "utf-8")
+          EOF
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -155,12 +181,60 @@ jobs:
             desktop/dist/*.zip
             desktop/dist/*.exe
 
-  publish-release:
-    name: Create GitHub Release & Upload Packages
-    needs: [prepare-release, build-desktop]
+  build-ota-bundle:
+    name: Build In-App OTA Hot Bundle
+    needs: prepare-release
     runs-on: ubuntu-latest
     steps:
-      - name: Download macOS & Windows Installer Artifacts
+      - name: Checkout release commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare-release.outputs.commit_sha }}
+
+      - name: Stamp release version into backend
+        env:
+          REL_VERSION: ${{ needs.prepare-release.outputs.version }}
+        run: |
+          python3 -c 'import os, pathlib; pathlib.Path("backend/app/core/version.py").write_text(f"APP_VERSION = \"{os.environ[\"REL_VERSION\"]}\"\n", "utf-8")'
+
+      - name: Setup pnpm & Node.js 22
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Build Static UI & Package OTA Tarball + Manifest
+        env:
+          REL_VERSION: ${{ needs.prepare-release.outputs.version }}
+          RELEASE_NOTES: ${{ needs.prepare-release.outputs.notes }}
+          REPO_NAME: ${{ github.repository }}
+        run: |
+          cd frontend && pnpm install --frozen-lockfile && pnpm build
+          cd ..
+          python3 scripts/build_hot_bundle.py \
+            --version "$REL_VERSION" \
+            --repo "$REPO_NAME" \
+            --out-dir desktop/release-bundle
+
+      - name: Upload OTA Bundle & Manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: ota-hot-bundle
+          if-no-files-found: error
+          path: |
+            desktop/release-bundle/finsystems-bundle-*.tar.gz
+            desktop/release-bundle/latest-manifest.json
+
+  publish-release:
+    name: Create GitHub Release & Upload Packages
+    needs: [prepare-release, build-desktop, build-ota-bundle]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download All Release Artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-assets
@@ -177,9 +251,10 @@ jobs:
           target_commitish: ${{ needs.prepare-release.outputs.commit_sha }}
           generate_release_notes: true
           body: |
-            ### 安装说明
-            - **Windows**: 下载 `FinSystems-Setup-*-x64.exe` 安装，或直接运行免安装版 `FinSystems-Portable-*-x64.exe`。
-            - **macOS (Apple Silicon)**: 将 `FinSystems.app` 拖入 `/Applications` 后，因未配置付费 Apple 公证，首次打开前请在终端执行一次去除浏览器下载隔离标记：
+            ### 更新与安装说明
+            - **已安装 v0.2.0+ 客户端用户**：直接在软件顶栏点击 **“检查更新”** 或新版本胶囊，即可 **免重装秒级热更新**。
+            - **Windows 首次安装**: 下载 `FinSystems-Setup-*-x64.exe` 安装，或直接运行免安装版 `FinSystems-Portable-*-x64.exe`。
+            - **macOS (Apple Silicon) 首次安装**: 将 `FinSystems.app` 拖入 `/Applications` 后，因未配置付费 Apple 公证，首次打开前请在终端执行一次去除浏览器下载隔离标记：
               ```bash
               xattr -cr /Applications/FinSystems.app
               ```
@@ -187,3 +262,5 @@ jobs:
             release-assets/*.dmg
             release-assets/*.zip
             release-assets/*.exe
+            release-assets/finsystems-bundle-*.tar.gz
+            release-assets/latest-manifest.json

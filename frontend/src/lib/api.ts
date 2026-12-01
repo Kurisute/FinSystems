@@ -231,6 +231,29 @@ export interface BacktestRun {
   created_at: string;
 }
 
+export interface DesktopUpdateState {
+  status:
+    | "idle"
+    | "checking"
+    | "up-to-date"
+    | "available"
+    | "downloading"
+    | "applying"
+    | "updated"
+    | "error";
+  currentVersion: string;
+  shellVersion: string;
+  isHotSlot: boolean;
+  justUpdatedFrom: string | null;
+  latestVersion: string | null;
+  updateMode: "hot" | "shell" | null;
+  bundleSize: number;
+  downloadProgress: number;
+  releaseNotes: string;
+  releaseUrl: string;
+  error: string | null;
+}
+
 declare global {
   interface Window {
     finsystemsDesktop?: {
@@ -239,6 +262,12 @@ declare global {
       apiBase: string;
       wsUrl: string;
       appVersion?: string;
+      openDataDir?: () => Promise<string>;
+      getUpdateState?: () => Promise<DesktopUpdateState>;
+      checkForUpdates?: (manual?: boolean) => Promise<DesktopUpdateState>;
+      applyUpdate?: () => Promise<DesktopUpdateState>;
+      openExternalUrl?: (url: string) => Promise<void>;
+      onUpdateState?: (cb: (state: DesktopUpdateState) => void) => () => void;
     };
   }
 }

@@ -13,6 +13,7 @@ BACKEND_DIR = ROOT / "backend"
 FRONTEND_DIR = ROOT / "frontend"
 DESKTOP_DIR = ROOT / "desktop"
 BACKEND_DIST = DESKTOP_DIR / "backend-dist"
+BACKEND_APP_OUT = DESKTOP_DIR / "backend-app"
 DESKTOP_UI = DESKTOP_DIR / "ui"
 
 
@@ -39,11 +40,13 @@ def run_cmd(cmd: list[str], cwd: Path) -> None:
 
 
 def build_python_engine() -> None:
-    print("==> Step 1/3: Freezing Python Engine with PyInstaller...", flush=True)
+    print("==> Step 1/3: Freezing Python Runtime Shell & Exporting App Package...", flush=True)
     if BACKEND_DIST.exists():
         shutil.rmtree(BACKEND_DIST)
     BACKEND_DIST.mkdir(parents=True, exist_ok=True)
 
+    # Freeze runtime_boot.py with all third-party libraries while keeping `app` external
+    # so in-app OTA updates can hot-swap `app.*` modules inside userData without reinstalling!
     pyinstaller_cmd = [
         "uv",
         "run",
@@ -59,19 +62,37 @@ def build_python_engine() -> None:
         str(BACKEND_DIR / "build_pyinstaller"),
         "--specpath",
         str(BACKEND_DIR / "build_pyinstaller"),
+        "--exclude-module",
+        "app",
         "--collect-submodules",
         "uvicorn",
+        "--collect-submodules",
+        "fastapi",
+        "--collect-submodules",
+        "starlette",
         "--collect-submodules",
         "apscheduler",
         "--collect-submodules",
         "duckdb",
         "--hidden-import",
+        "scipy.optimize",
+        "--hidden-import",
+        "pydantic_settings",
+        "--hidden-import",
         "akshare",
         "--collect-data",
         "akshare",
-        "app/desktop_entry.py",
+        "runtime_boot.py",
     ]
     run_cmd(pyinstaller_cmd, BACKEND_DIR)
+
+    if BACKEND_APP_OUT.exists():
+        shutil.rmtree(BACKEND_APP_OUT)
+    shutil.copytree(
+        BACKEND_DIR / "app",
+        BACKEND_APP_OUT / "app",
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"),
+    )
 
 
 def build_static_ui() -> None:

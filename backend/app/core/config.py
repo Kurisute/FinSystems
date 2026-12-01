@@ -10,7 +10,11 @@ DEFAULT_DATA_DIR = Path(os.environ.get("FINSYSTEMS_DATA_DIR", str(PROJECT_ROOT /
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=(str(PROJECT_ROOT / ".env"), str(PROJECT_ROOT / "backend" / ".env")),
+        env_file=(
+            str(DEFAULT_DATA_DIR / ".env"),
+            str(PROJECT_ROOT / ".env"),
+            str(PROJECT_ROOT / "backend" / ".env"),
+        ),
         env_file_encoding="utf-8",
         extra="ignore",
     )

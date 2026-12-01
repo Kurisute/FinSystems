@@ -17,6 +17,8 @@ frontend/build/
 desktop/ui/
 desktop/dist/
 desktop/backend-dist/
+desktop/backend-app/
+desktop/release-bundle/
 .pnpm-store/
 *.tsbuildinfo
 next-env.d.ts
