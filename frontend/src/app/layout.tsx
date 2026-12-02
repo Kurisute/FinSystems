@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import { SettingsProvider } from "@/lib/settings-context";
 
 export const metadata: Metadata = {
   title: "FinSystems · 个人金融分析与量化估值工作台",
@@ -12,8 +13,10 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="zh-CN">
-      <body className="min-h-screen bg-slate-950 text-slate-100">{children}</body>
+    <html lang="zh-CN" suppressHydrationWarning>
+      <body className="min-h-screen bg-slate-950 text-slate-100">
+        <SettingsProvider>{children}</SettingsProvider>
+      </body>
     </html>
   );
 }

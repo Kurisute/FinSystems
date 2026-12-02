@@ -7,6 +7,7 @@ import pandas as pd
 
 from app.core.config import settings
 from app.storage.duckdb_store import duck_store
+from app.storage.sqlite_store import sqlite_store
 
 logger = logging.getLogger(__name__)
 
@@ -240,16 +241,22 @@ class MacroDataService:
             errors.append(f"BOND_10Y: {exc}")
 
         # 3. Optional official St. Louis Fed FRED API if FRED_API_KEY is configured
-        if settings.fred_api_key:
-            self._sync_from_fred(updated_indicators, errors)
+        fred_key = self._get_fred_key()
+        if fred_key:
+            self._sync_from_fred(fred_key, updated_indicators, errors)
 
         return {
             "updated_indicators": sorted(set(updated_indicators)),
-            "fred_configured": bool(settings.fred_api_key),
+            "fred_configured": bool(fred_key),
             "warnings": errors[:5],
         }
 
-    def _sync_from_fred(self, updated: list[str], errors: list[str]) -> None:
+    @staticmethod
+    def _get_fred_key() -> str:
+        ui_key = (sqlite_store.get_user_settings().get("market", {}).get("fred_api_key") or "").strip()
+        return ui_key or (settings.fred_api_key or "").strip()
+
+    def _sync_from_fred(self, fred_key: str, updated: list[str], errors: list[str]) -> None:
         fred_map = [
             ("DFEDTARU", "US_FFR", "美联储联邦基金目标利率(上限)", "RATE"),
             ("DGS10", "US_10Y", "美国10年期国债收益率", "BOND"),
@@ -261,7 +268,7 @@ class MacroDataService:
                         "https://api.stlouisfed.org/fred/series/observations",
                         params={
                             "series_id": fred_id,
-                            "api_key": settings.fred_api_key,
+                            "api_key": fred_key,
                             "file_type": "json",
                             "sort_order": "desc",
                             "limit": 120,
@@ -307,7 +314,7 @@ class MacroDataService:
             },
             "series": grouped_series,
             "events": duck_store.get_macro_events(limit=30),
-            "fred_configured": bool(settings.fred_api_key),
+            "fred_configured": bool(self._get_fred_key()),
         }
 
 

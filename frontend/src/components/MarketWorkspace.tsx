@@ -16,13 +16,11 @@ import {
   apiFetch,
   formatCompactTurnover,
   formatMoney,
-  getWsUrl,
-  IndexQuote,
   KlineBar,
   MacroMarker,
   Quote,
-  WatchlistItem,
 } from "@/lib/api";
+import { useSettings } from "@/lib/settings-context";
 
 interface MarketWorkspaceProps {
   selectedSymbol: string;
@@ -45,9 +43,15 @@ export default function MarketWorkspace({
   onJumpToValuation,
   onJumpToBacktest,
 }: MarketWorkspaceProps) {
-  const [watchlist, setWatchlist] = useState<WatchlistItem[]>([]);
-  const [indices, setIndices] = useState<IndexQuote[]>([]);
-  const [wsConnected, setWsConnected] = useState(false);
+  const {
+    watchlist,
+    indices,
+    wsConnected,
+    activeProvider,
+    pollIntervalSec,
+    refreshWatchlist,
+    settings,
+  } = useSettings();
 
   const [period, setPeriod] = useState<"day" | "week" | "month">("day");
   const [adjust, setAdjust] = useState<"qfq" | "hfq" | "none">("qfq");
@@ -61,17 +65,17 @@ export default function MarketWorkspace({
   const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
 
-  const loadWatchlist = useCallback(async () => {
-    try {
-      const data = await apiFetch<{ items: WatchlistItem[]; indices: IndexQuote[] }>(
-        "/api/market/watchlist"
-      );
-      setWatchlist(data.items);
-      setIndices(data.indices);
-    } catch (err) {
-      console.error("Failed to fetch watchlist:", err);
-    }
-  }, []);
+  const isIntlColor = settings.ui.up_down_color === "intl";
+  const compactMode = settings.ui.compact_mode;
+
+  const upTextCls = isIntlColor ? "text-emerald-400" : "text-red-400";
+  const downTextCls = isIntlColor ? "text-red-400" : "text-emerald-400";
+  const upPillCls = isIntlColor
+    ? "bg-emerald-500/15 text-emerald-400"
+    : "bg-red-500/15 text-red-400";
+  const downPillCls = isIntlColor
+    ? "bg-red-500/15 text-red-400"
+    : "bg-emerald-500/15 text-emerald-400";
 
   const loadKlines = useCallback(async () => {
     if (!selectedSymbol) return;
@@ -95,59 +99,15 @@ export default function MarketWorkspace({
   }, [selectedSymbol, period, adjust]);
 
   useEffect(() => {
-    loadWatchlist();
-  }, [loadWatchlist]);
-
-  useEffect(() => {
     loadKlines();
-  }, [loadKlines]);
+  }, [loadKlines, activeProvider]);
 
-  // Live WebSocket feed for real-time A/H watchlist & index quotes
   useEffect(() => {
-    let ws: WebSocket | null = null;
-    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-    let unmounted = false;
-
-    const connect = () => {
-      if (unmounted) return;
-      try {
-        ws = new WebSocket(getWsUrl());
-        ws.onopen = () => setWsConnected(true);
-        ws.onmessage = (evt) => {
-          try {
-            const msg = JSON.parse(evt.data);
-            if (msg.type === "snapshot") {
-              setWatchlist(msg.items || []);
-              setIndices(msg.indices || []);
-              const found = (msg.items || []).find(
-                (it: WatchlistItem) => it.symbol === selectedSymbol
-              );
-              if (found?.quote?.price) {
-                setActiveQuote(found.quote as Quote);
-              }
-            }
-          } catch {
-            // ignore
-          }
-        };
-        ws.onclose = () => {
-          setWsConnected(false);
-          if (!unmounted) {
-            reconnectTimer = setTimeout(connect, 5000);
-          }
-        };
-      } catch {
-        setWsConnected(false);
-      }
-    };
-
-    connect();
-    return () => {
-      unmounted = true;
-      if (reconnectTimer) clearTimeout(reconnectTimer);
-      ws?.close();
-    };
-  }, [selectedSymbol]);
+    const found = watchlist.find((it) => it.symbol === selectedSymbol);
+    if (found?.quote?.price) {
+      setActiveQuote(found.quote as Quote);
+    }
+  }, [watchlist, selectedSymbol]);
 
   const handleSearch = async (q: string) => {
     setSearchQuery(q);
@@ -177,7 +137,7 @@ export default function MarketWorkspace({
       setSearchQuery("");
       setSearchHits([]);
       onSelectSymbol(sym);
-      await loadWatchlist();
+      await refreshWatchlist();
     } catch (err) {
       alert(err instanceof Error ? err.message : "添加失败");
     }
@@ -188,13 +148,12 @@ export default function MarketWorkspace({
     await apiFetch(`/api/market/watchlist/${encodeURIComponent(sym)}`, {
       method: "DELETE",
     });
-    await loadWatchlist();
+    await refreshWatchlist();
   };
 
   const currentWlItem = watchlist.find((it) => it.symbol === selectedSymbol);
   const pct = activeQuote?.pct_chg ?? 0;
-  const priceColor =
-    pct > 0 ? "text-red-400" : pct < 0 ? "text-emerald-400" : "text-slate-200";
+  const priceColor = pct > 0 ? upTextCls : pct < 0 ? downTextCls : "text-slate-200";
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -223,7 +182,7 @@ export default function MarketWorkspace({
                 </div>
                 <div
                   className={`mt-0.5 font-mono text-base font-semibold tabular-nums ${
-                    up ? "text-red-400" : down ? "text-emerald-400" : "text-slate-200"
+                    up ? upTextCls : down ? downTextCls : "text-slate-200"
                   }`}
                 >
                   {formatMoney(idx.price)}
@@ -231,7 +190,7 @@ export default function MarketWorkspace({
               </div>
               <div
                 className={`text-right font-mono text-xs tabular-nums ${
-                  up ? "text-red-400" : down ? "text-emerald-400" : "text-slate-400"
+                  up ? upTextCls : down ? downTextCls : "text-slate-400"
                 }`}
               >
                 <div>
@@ -252,21 +211,22 @@ export default function MarketWorkspace({
         {/* Left Sidebar: Watchlist & Search */}
         <div className="flex min-h-0 flex-col rounded-xl border border-slate-800 bg-slate-900/70 p-3.5 lg:col-span-4 xl:col-span-3">
           <div className="mb-2.5 flex shrink-0 items-center justify-between">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               <h2 className="text-sm font-semibold text-slate-100">A/H 股自选监控池</h2>
               <span
-                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] ${
+                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[10px] ${
                   wsConnected
                     ? "bg-emerald-500/15 text-emerald-400"
                     : "bg-slate-700/60 text-slate-400"
                 }`}
+                title="当前实时数据源与轮询周期（可在用户偏好设置中切换）"
               >
                 <Activity className="h-2.5 w-2.5" />
-                {wsConnected ? "实时推送" : "轮询就绪"}
+                {wsConnected ? `${activeProvider}·${pollIntervalSec}s` : "重连中"}
               </span>
             </div>
             <button
-              onClick={loadWatchlist}
+              onClick={refreshWatchlist}
               className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
               title="立即刷新最新行情"
             >
@@ -329,7 +289,9 @@ export default function MarketWorkspace({
                 <div
                   key={item.symbol}
                   onClick={() => onSelectSymbol(item.symbol)}
-                  className={`group cursor-pointer rounded-lg border px-3 py-2.5 transition ${
+                  className={`group cursor-pointer rounded-lg border px-3 transition ${
+                    compactMode ? "py-1.5" : "py-2.5"
+                  } ${
                     isSelected
                       ? "border-indigo-500/70 bg-indigo-950/30"
                       : "border-slate-800/70 bg-slate-950/40 hover:border-slate-700 hover:bg-slate-800/40"
@@ -351,21 +313,17 @@ export default function MarketWorkspace({
                     <div className="flex items-center gap-2">
                       <span
                         className={`font-mono text-sm font-semibold tabular-nums ${
-                          qPct > 0
-                            ? "text-red-400"
-                            : qPct < 0
-                            ? "text-emerald-400"
-                            : "text-slate-200"
+                          qPct > 0 ? upTextCls : qPct < 0 ? downTextCls : "text-slate-200"
                         }`}
                       >
-                        {q.price ? q.price.toFixed(item.market === "HK" ? 2 : 2) : "--"}
+                        {q.price ? q.price.toFixed(2) : "--"}
                       </span>
                       <span
                         className={`min-w-[54px] rounded px-1.5 py-0.5 text-right font-mono text-xs tabular-nums ${
                           qPct > 0
-                            ? "bg-red-500/15 text-red-400"
+                            ? upPillCls
                             : qPct < 0
-                            ? "bg-emerald-500/15 text-emerald-400"
+                            ? downPillCls
                             : "bg-slate-800 text-slate-300"
                         }`}
                       >
@@ -375,7 +333,7 @@ export default function MarketWorkspace({
                     </div>
                   </div>
 
-                  <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400">
+                  <div className="mt-1 flex items-center justify-between text-[11px] text-slate-400">
                     <span className="font-mono">{item.symbol}</span>
                     <div className="flex items-center gap-1.5">
                       {item.below_target_buy && (

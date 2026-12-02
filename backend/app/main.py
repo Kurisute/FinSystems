@@ -11,12 +11,13 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.backtest import router as backtest_router
 from app.api.macro import router as macro_router
-from app.api.market import router as market_router, websocket_quotes_endpoint
+from app.api.market import build_enriched_watchlist, router as market_router, websocket_quotes_endpoint
+from app.api.settings import is_cn_hk_trading_hours, router as settings_router
 from app.api.valuation import router as valuation_router
 from app.core.config import settings
 from app.core.version import APP_VERSION
 from app.providers.macro_provider import macro_service
-from app.providers.market_provider import market_provider
+from app.services.notification_service import notification_service
 from app.storage.sqlite_store import sqlite_store
 from app.valuation.dcf_engine import seed_curated_financials
 
@@ -26,9 +27,11 @@ logger = logging.getLogger("finsystems")
 
 def _refresh_watchlist_quotes_job() -> None:
     try:
-        items = sqlite_store.list_watchlist()
-        symbols = [it["symbol"] for it in items]
-        market_provider.fetch_quotes(symbols)
+        user_cfg = sqlite_store.get_user_settings()
+        if user_cfg.get("polling", {}).get("only_trading_hours") and not is_cn_hk_trading_hours():
+            return
+        enriched = build_enriched_watchlist()
+        notification_service.evaluate_watchlist_alerts(enriched)
     except Exception as exc:
         logger.debug("Scheduled quote refresh skipped: %s", exc)
 
@@ -37,13 +40,18 @@ def _refresh_watchlist_quotes_job() -> None:
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     macro_service.ensure_seeded()
     seed_curated_financials()
+    init_cfg = sqlite_store.get_user_settings()
+    bg_sec = max(5, min(int(init_cfg.get("polling", {}).get("background_refresh_interval_sec", 30)), 600))
+
     scheduler = AsyncIOScheduler()
-    scheduler.add_job(_refresh_watchlist_quotes_job, IntervalTrigger(seconds=30), id="quote_refresh")
+    scheduler.add_job(_refresh_watchlist_quotes_job, IntervalTrigger(seconds=bg_sec), id="quote_refresh")
     scheduler.start()
+    _app.state.scheduler = scheduler
     logger.info("FinSystems backend initialized (DuckDB: %s)", settings.duckdb_path)
     try:
         yield
     finally:
+        _app.state.scheduler = None
         scheduler.shutdown(wait=False)
 
 
@@ -65,6 +73,7 @@ app.include_router(market_router)
 app.include_router(macro_router)
 app.include_router(valuation_router)
 app.include_router(backtest_router)
+app.include_router(settings_router)
 app.add_api_websocket_route("/ws/quotes", websocket_quotes_endpoint)
 
 

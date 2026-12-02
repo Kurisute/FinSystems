@@ -1,4 +1,14 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell } = require("electron");
+const {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeTheme,
+  Notification,
+  protocol,
+  shell,
+} = require("electron");
 const { spawn, execSync } = require("child_process");
 const fs = require("fs");
 const http = require("http");
@@ -410,6 +420,43 @@ function registerIpcHandlers() {
 
   ipcMain.removeHandler("finsystems:update-apply");
   ipcMain.handle("finsystems:update-apply", async () => updater?.downloadAndApply());
+
+  ipcMain.removeHandler("finsystems:send-notification");
+  ipcMain.handle("finsystems:send-notification", async (_evt, payload = {}) => {
+    try {
+      if (!Notification.isSupported()) {
+        return { ok: false, reason: "当前操作系统不支持桌面通知" };
+      }
+      const n = new Notification({
+        title: String(payload.title || "FinSystems 提醒"),
+        body: String(payload.body || ""),
+        silent: Boolean(payload.silent),
+      });
+      n.on("click", () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.show();
+          mainWindow.focus();
+        }
+      });
+      n.show();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  ipcMain.removeHandler("finsystems:set-theme");
+  ipcMain.handle("finsystems:set-theme", async (_evt, mode = "dark") => {
+    const valid = mode === "light" || mode === "system" ? mode : "dark";
+    nativeTheme.themeSource = valid;
+    const isLight =
+      valid === "light" || (valid === "system" && !nativeTheme.shouldUseDarkColors);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setBackgroundColor(isLight ? "#f8fafc" : "#020617");
+    }
+    return { themeSource: valid, shouldUseDarkColors: nativeTheme.shouldUseDarkColors };
+  });
 }
 
 async function createDesktopWindow() {

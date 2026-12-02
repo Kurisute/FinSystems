@@ -89,7 +89,7 @@ function MultiLineMacroSvg({
                 x2={W - padR}
                 y1={y}
                 y2={y}
-                stroke="#1e293b"
+                stroke="rgb(var(--fs-slate-800))"
                 strokeDasharray="3 3"
               />
               <text x={padL - 6} y={y + 4} textAnchor="end" className="fill-slate-500 text-[10px]">

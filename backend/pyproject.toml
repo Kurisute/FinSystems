@@ -1,6 +1,6 @@
 [project]
 name = "finsystems-backend"
-version = "0.1.0"
+version = "0.3.0"
 description = "Personal Financial Analysis System: A/H Real-time Market, Macro, DCF Valuation & Quantitative Backtesting"
 requires-python = ">=3.12,<3.14"
 dependencies = [

@@ -254,6 +254,98 @@ export interface DesktopUpdateState {
   error: string | null;
 }
 
+export type ThemeMode = "dark" | "light" | "system";
+export type UpDownColorMode = "cn" | "intl";
+export type MarketProviderId = "tencent" | "eastmoney" | "sina" | "akshare" | "offline";
+export type WebhookProviderId = "feishu" | "dingtalk" | "wecom" | "bark" | "telegram" | "custom";
+
+export interface UserSettings {
+  ui: {
+    theme: ThemeMode;
+    up_down_color: UpDownColorMode;
+    compact_mode: boolean;
+  };
+  market: {
+    primary_provider: MarketProviderId;
+    auto_fallback: boolean;
+    request_timeout_sec: number;
+    tushare_token: string;
+    fred_api_key: string;
+    custom_http_proxy: string;
+  };
+  polling: {
+    quote_poll_interval_sec: number;
+    background_refresh_interval_sec: number;
+    only_trading_hours: boolean;
+  };
+  notifications: {
+    enabled: boolean;
+    desktop_native_enabled: boolean;
+    in_app_banner_enabled: boolean;
+    sound_enabled: boolean;
+    webhook_enabled: boolean;
+    webhook_provider: WebhookProviderId;
+    webhook_url: string;
+    webhook_secret: string;
+    cooldown_minutes: number;
+    rules: {
+      below_target_buy: boolean;
+      reach_intrinsic_value: boolean;
+      pct_change_alert: boolean;
+      pct_change_threshold: number;
+    };
+  };
+}
+
+export interface ProviderCatalogItem {
+  id: MarketProviderId;
+  name: string;
+  badge: string;
+  description: string;
+  supports_realtime: boolean;
+  supports_hk: boolean;
+  requires_token: boolean;
+}
+
+export interface ProviderProbeResult {
+  provider: MarketProviderId;
+  name: string;
+  status: "ok" | "error";
+  latency_ms: number | null;
+  sample_price: number | null;
+  detail: string;
+}
+
+export interface AlertRecord {
+  id: string;
+  symbol: string;
+  name: string;
+  rule_type: "below_target_buy" | "reach_intrinsic_value" | "pct_change" | "test" | string;
+  severity: "opportunity" | "warning" | "info" | string;
+  title: string;
+  message: string;
+  price: number | null;
+  threshold_value: number | null;
+  channels: string[];
+  is_read: boolean;
+  created_at: string;
+}
+
+export interface TestNotificationResponse {
+  alert: AlertRecord;
+  channels: {
+    in_app: boolean;
+    desktop: boolean;
+    sound: boolean;
+    webhook: {
+      attempted: boolean;
+      ok: boolean;
+      status_code: number | null;
+      detail: string;
+    };
+  };
+}
+
 declare global {
   interface Window {
     finsystemsDesktop?: {
@@ -267,6 +359,14 @@ declare global {
       checkForUpdates?: (manual?: boolean) => Promise<DesktopUpdateState>;
       applyUpdate?: () => Promise<DesktopUpdateState>;
       openExternalUrl?: (url: string) => Promise<void>;
+      sendDesktopNotification?: (payload: {
+        title: string;
+        body: string;
+        silent?: boolean;
+      }) => Promise<{ ok: boolean; reason?: string }>;
+      setNativeTheme?: (
+        mode: ThemeMode
+      ) => Promise<{ themeSource: string; shouldUseDarkColors: boolean }>;
       onUpdateState?: (cb: (state: DesktopUpdateState) => void) => () => void;
     };
   }

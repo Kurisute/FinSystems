@@ -3,6 +3,7 @@
 import React, { useEffect, useRef } from "react";
 import { ColorType, createChart, IChartApi, SeriesMarker, Time } from "lightweight-charts";
 import { KlineBar, MacroMarker } from "@/lib/api";
+import { useSettings } from "@/lib/settings-context";
 
 interface KlineChartProps {
   bars: KlineBar[];
@@ -37,10 +38,18 @@ export default function KlineChart({
 }: KlineChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
+  const { resolvedTheme, settings } = useSettings();
+  const isLight = resolvedTheme === "light";
+  const isIntlColor = settings.ui.up_down_color === "intl";
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
+
+    const upHex = isIntlColor ? "#10b981" : "#ef4444";
+    const downHex = isIntlColor ? "#ef4444" : "#10b981";
+    const upVolRgba = isIntlColor ? "rgba(16, 185, 129, 0.45)" : "rgba(239, 68, 68, 0.48)";
+    const downVolRgba = isIntlColor ? "rgba(239, 68, 68, 0.45)" : "rgba(16, 185, 129, 0.48)";
 
     const initWidth = Math.max(280, el.clientWidth);
     const initHeight = Math.max(320, el.clientHeight);
@@ -49,20 +58,20 @@ export default function KlineChart({
       width: initWidth,
       height: initHeight,
       layout: {
-        background: { type: ColorType.Solid, color: "#0b1120" },
-        textColor: "#94a3b8",
+        background: { type: ColorType.Solid, color: isLight ? "#ffffff" : "#0b1120" },
+        textColor: isLight ? "#475569" : "#94a3b8",
         fontSize: 12,
       },
       grid: {
-        vertLines: { color: "rgba(30, 41, 59, 0.55)" },
-        horzLines: { color: "rgba(30, 41, 59, 0.55)" },
+        vertLines: { color: isLight ? "rgba(226, 232, 240, 0.85)" : "rgba(30, 41, 59, 0.55)" },
+        horzLines: { color: isLight ? "rgba(226, 232, 240, 0.85)" : "rgba(30, 41, 59, 0.55)" },
       },
       rightPriceScale: {
-        borderColor: "#1e293b",
+        borderColor: isLight ? "#cbd5e1" : "#1e293b",
         scaleMargins: { top: 0.08, bottom: 0.24 },
       },
       timeScale: {
-        borderColor: "#1e293b",
+        borderColor: isLight ? "#cbd5e1" : "#1e293b",
         timeVisible: false,
       },
       crosshair: {
@@ -71,14 +80,13 @@ export default function KlineChart({
     });
     chartRef.current = chart;
 
-    // A/H-share Chinese market convention: Red = Up, Green = Down
     const candleSeries = chart.addCandlestickSeries({
-      upColor: "#ef4444",
-      downColor: "#10b981",
-      borderUpColor: "#ef4444",
-      borderDownColor: "#10b981",
-      wickUpColor: "#ef4444",
-      wickDownColor: "#10b981",
+      upColor: upHex,
+      downColor: downHex,
+      borderUpColor: upHex,
+      borderDownColor: downHex,
+      wickUpColor: upHex,
+      wickDownColor: downHex,
     });
 
     const ma5Series = chart.addLineSeries({
@@ -88,13 +96,13 @@ export default function KlineChart({
       lastValueVisible: false,
     });
     const ma20Series = chart.addLineSeries({
-      color: "#38bdf8",
+      color: "#0284c7",
       lineWidth: 1,
       priceLineVisible: false,
       lastValueVisible: false,
     });
     const ma60Series = chart.addLineSeries({
-      color: "#a855f7",
+      color: "#9333ea",
       lineWidth: 1,
       priceLineVisible: false,
       lastValueVisible: false,
@@ -126,7 +134,7 @@ export default function KlineChart({
         bars.map((b) => ({
           time: b.trade_date as Time,
           value: b.volume,
-          color: b.close >= b.open ? "rgba(239, 68, 68, 0.48)" : "rgba(16, 185, 129, 0.48)",
+          color: b.close >= b.open ? upVolRgba : downVolRgba,
         }))
       );
 
@@ -136,7 +144,7 @@ export default function KlineChart({
           .map((m) => ({
             time: m.trade_date as Time,
             position: "aboveBar",
-            color: m.region === "US" ? "#60a5fa" : "#fbbf24",
+            color: m.region === "US" ? "#3b82f6" : "#d97706",
             shape: "arrowDown",
             text: `${m.region === "US" ? "美" : "中"}:${m.category === "FOMC" ? "FOMC" : m.category === "RATE_DECISION" ? "LPR" : "通胀"}`,
           }));
@@ -146,7 +154,7 @@ export default function KlineChart({
       if (intrinsicValue && intrinsicValue > 0) {
         candleSeries.createPriceLine({
           price: intrinsicValue,
-          color: "#818cf8",
+          color: "#6366f1",
           lineWidth: 1,
           lineStyle: 2,
           axisLabelVisible: true,
@@ -189,7 +197,7 @@ export default function KlineChart({
       ro.disconnect();
       chart.remove();
     };
-  }, [bars, macroMarkers, showMacroMarkers, targetBuyPrice, intrinsicValue]);
+  }, [bars, macroMarkers, showMacroMarkers, targetBuyPrice, intrinsicValue, isLight, isIntlColor]);
 
   return (
     <div className="flex h-full min-h-[360px] w-full flex-1 flex-col rounded-xl border border-slate-800 bg-[#0b1120] p-2">
@@ -198,10 +206,10 @@ export default function KlineChart({
           <span className="inline-block h-2 w-2 rounded-full bg-amber-500" /> MA5
         </span>
         <span className="flex items-center gap-1.5">
-          <span className="inline-block h-2 w-2 rounded-full bg-sky-400" /> MA20
+          <span className="inline-block h-2 w-2 rounded-full bg-sky-500" /> MA20
         </span>
         <span className="flex items-center gap-1.5">
-          <span className="inline-block h-2 w-2 rounded-full bg-purple-400" /> MA60
+          <span className="inline-block h-2 w-2 rounded-full bg-purple-500" /> MA60
         </span>
         {intrinsicValue ? (
           <span className="text-indigo-400">--- DCF内在价值: {intrinsicValue.toFixed(2)}</span>

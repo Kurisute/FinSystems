@@ -76,7 +76,7 @@ function EquityCurveSvg({ curve }: { curve: BacktestRun["equity_curve"] }) {
                   x2={W - padR}
                   y1={y}
                   y2={y}
-                  stroke="#1e293b"
+                  stroke="rgb(var(--fs-slate-800))"
                   strokeDasharray="3 3"
                 />
                 <text

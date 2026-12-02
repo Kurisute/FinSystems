@@ -17,16 +17,22 @@ def _preload_frozen_dependencies() -> None:
     """Ensure PyInstaller static analysis bundles all required stdlib & third-party packages."""
     import argparse  # noqa: F401
     import asyncio  # noqa: F401
+    import base64  # noqa: F401
     import contextlib  # noqa: F401
+    import copy  # noqa: F401
     import csv  # noqa: F401
     import datetime  # noqa: F401
     import decimal  # noqa: F401
+    import hashlib  # noqa: F401
+    import hmac  # noqa: F401
     import json  # noqa: F401
     import logging  # noqa: F401
     import math  # noqa: F401
     import sqlite3  # noqa: F401
     import statistics  # noqa: F401
     import threading  # noqa: F401
+    import time  # noqa: F401
+    import urllib.parse  # noqa: F401
     import uuid  # noqa: F401
 
     import anyio  # noqa: F401

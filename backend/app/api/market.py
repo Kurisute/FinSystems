@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any
-import httpx
 from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
+from app.api.settings import is_cn_hk_trading_hours
 from app.core.config import settings
 from app.core.symbols import normalize_symbol
-from app.providers.market_provider import _safe_float, market_provider
+from app.providers.market_provider import market_provider
+from app.services.notification_service import notification_service
 from app.storage.duckdb_store import duck_store
 from app.storage.sqlite_store import sqlite_store
 
@@ -24,48 +26,8 @@ class WatchlistUpsertRequest(BaseModel):
     notes: str | None = None
 
 
-MAJOR_INDICES = [
-    ("sh000001", "000001.SH", "上证指数", "CN"),
-    ("sz399001", "399001.SZ", "深证成指", "CN"),
-    ("sh000300", "000300.SH", "沪深300", "CN"),
-    ("hkHSI", "HSI.HK", "恒生指数", "HK"),
-    ("hkHSTECH", "HSTECH.HK", "恒生科技", "HK"),
-]
-
-
 def fetch_major_indices() -> list[dict[str, Any]]:
-    q_str = ",".join(item[0] for item in MAJOR_INDICES)
-    out: list[dict[str, Any]] = []
-    try:
-        with httpx.Client(timeout=5.0) as client:
-            resp = client.get(f"http://qt.gtimg.cn/q={q_str}")
-            text = resp.content.decode("gbk", errors="ignore")
-        by_code: dict[str, list[str]] = {}
-        for line in text.strip().splitlines():
-            if "=" not in line or "~" not in line:
-                continue
-            lhs, rhs = line.split("=", 1)
-            by_code[lhs.strip().removeprefix("v_")] = rhs.strip().strip('";').split("~")
-
-        for tcode, canonical, label, mkt in MAJOR_INDICES:
-            parts = by_code.get(tcode)
-            if not parts or len(parts) < 35:
-                continue
-            out.append(
-                {
-                    "symbol": canonical,
-                    "name": label,
-                    "market": mkt,
-                    "price": _safe_float(parts[3]),
-                    "change": _safe_float(parts[31]),
-                    "pct_chg": _safe_float(parts[32]),
-                    "high": _safe_float(parts[33]),
-                    "low": _safe_float(parts[34]),
-                }
-            )
-    except Exception:
-        pass
-    return out
+    return market_provider.fetch_major_indices()
 
 
 def build_enriched_watchlist() -> list[dict[str, Any]]:
@@ -208,15 +170,55 @@ async def get_klines(
 
 async def websocket_quotes_endpoint(websocket: WebSocket) -> None:
     await websocket.accept()
+    loop = asyncio.get_running_loop()
+    event_queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=32)
+    notification_service.register_ws_queue(loop, event_queue)
     try:
         while True:
             items, indices = await asyncio.gather(
                 asyncio.to_thread(build_enriched_watchlist),
                 asyncio.to_thread(fetch_major_indices),
             )
-            await websocket.send_json({"type": "snapshot", "items": items, "indices": indices})
-            await asyncio.sleep(settings.quote_poll_interval_sec)
+            await asyncio.to_thread(notification_service.evaluate_watchlist_alerts, items)
+
+            user_cfg = sqlite_store.get_user_settings()
+            polling_cfg = user_cfg.get("polling", {})
+            base_sec = max(2, min(int(polling_cfg.get("quote_poll_interval_sec") or settings.quote_poll_interval_sec), 300))
+            in_trading = is_cn_hk_trading_hours()
+            effective_sec = (
+                max(base_sec, 60)
+                if (polling_cfg.get("only_trading_hours") and not in_trading)
+                else base_sec
+            )
+
+            await websocket.send_json(
+                {
+                    "type": "snapshot",
+                    "items": items,
+                    "indices": indices,
+                    "active_provider": market_provider.last_active_provider,
+                    "poll_interval_sec": effective_sec,
+                    "in_trading_hours": in_trading,
+                }
+            )
+
+            # Drain any pending broadcast events and wait up to effective_sec for next poll
+            deadline = time.monotonic() + effective_sec
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                try:
+                    evt = await asyncio.wait_for(event_queue.get(), timeout=remaining)
+                except asyncio.TimeoutError:
+                    break
+                await websocket.send_json(evt)
+                if evt.get("type") == "settings_updated":
+                    # Wake up immediately so new provider / polling interval takes effect right away
+                    break
     except WebSocketDisconnect:
         return
     except Exception:
         return
+    finally:
+        notification_service.unregister_ws_queue(loop, event_queue)

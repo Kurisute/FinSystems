@@ -145,3 +145,125 @@ def test_end_to_end_api_routes() -> None:
         run_data = r_bt.json()["run"]
         assert run_data["metrics"]["trading_days"] > 100
         assert "T+1" in run_data["metrics"]["settlement_rule"]
+
+
+def test_user_settings_channels_and_notifications(monkeypatch: Any) -> None:
+    _ensure_seed_bars_for_ci("600519.SH", "qfq")
+    from app.services.notification_service import notification_service
+    from app.storage.sqlite_store import sqlite_store
+
+    captured_webhooks: list[dict[str, Any]] = []
+
+    class DummyResp:
+        status_code = 200
+
+        @staticmethod
+        def json() -> dict[str, Any]:
+            return {"code": 0, "msg": "ok"}
+
+    class DummyClient:
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        def __enter__(self) -> "DummyClient":
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            pass
+
+        def post(self, url: str, json: dict[str, Any]) -> DummyResp:
+            captured_webhooks.append({"url": url, "json": json})
+            return DummyResp()
+
+    monkeypatch.setattr("app.services.notification_service.httpx.Client", DummyClient)
+
+    with TestClient(app) as client:
+        # 1. Reset & read default settings
+        r_reset = client.post("/api/settings/reset")
+        assert r_reset.status_code == 200
+
+        r_get = client.get("/api/settings")
+        assert r_get.status_code == 200
+        payload = r_get.json()
+        assert payload["settings"]["ui"]["theme"] == "dark"
+        assert len(payload["providers"]) >= 5
+
+        # 2. Update UI theme, quote channel (offline), polling intervals & webhook config
+        r_put = client.put(
+            "/api/settings",
+            json={
+                "ui": {"theme": "light", "up_down_color": "intl", "compact_mode": True},
+                "market": {"primary_provider": "offline", "request_timeout_sec": 5.0},
+                "polling": {"quote_poll_interval_sec": 3, "background_refresh_interval_sec": 15},
+                "notifications": {
+                    "enabled": True,
+                    "desktop_native_enabled": True,
+                    "in_app_banner_enabled": True,
+                    "webhook_enabled": True,
+                    "webhook_provider": "feishu",
+                    "webhook_url": "https://open.feishu.cn/open-apis/bot/v2/hook/mock-token",
+                    "webhook_secret": "mock-secret-key",
+                    "cooldown_minutes": 30,
+                    "rules": {
+                        "below_target_buy": True,
+                        "reach_intrinsic_value": True,
+                        "pct_change_alert": True,
+                        "pct_change_threshold": 4.0,
+                    },
+                },
+            },
+        )
+        assert r_put.status_code == 200
+        updated = r_put.json()["settings"]
+        assert updated["ui"]["theme"] == "light"
+        assert updated["ui"]["up_down_color"] == "intl"
+        assert updated["market"]["primary_provider"] == "offline"
+        assert updated["polling"]["quote_poll_interval_sec"] == 3
+
+        # 3. Probe offline channel
+        r_probe = client.post("/api/settings/providers/probe", json={"provider": "offline"})
+        assert r_probe.status_code == 200
+        probe_res = r_probe.json()["results"][0]
+        assert probe_res["status"] == "ok"
+        assert probe_res["provider"] == "offline"
+
+        # 4. Clear alerts & trigger test notification (verifies Feishu HMAC webhook + alert history)
+        client.delete("/api/settings/alerts")
+        r_test = client.post("/api/settings/notifications/test", json={})
+        assert r_test.status_code == 200
+        test_data = r_test.json()
+        assert test_data["channels"]["in_app"] is True
+        assert test_data["channels"]["desktop"] is True
+        assert test_data["channels"]["webhook"]["ok"] is True
+        assert len(captured_webhooks) == 1
+        assert "sign" in captured_webhooks[0]["json"]
+
+        # 5. Evaluate real-time watchlist rule & cooldown deduplication
+        sample_items = [
+            {
+                "symbol": "600519.SH",
+                "name": "贵州茅台",
+                "target_buy_price": 1350.0,
+                "intrinsic_value": 1680.0,
+                "quote": {"price": 1320.0, "pct_chg": -4.5, "currency": "CNY"},
+            }
+        ]
+        fired_first = notification_service.evaluate_watchlist_alerts(sample_items)
+        assert len(fired_first) == 2  # below_target_buy + pct_change
+        fired_second = notification_service.evaluate_watchlist_alerts(sample_items)
+        assert len(fired_second) == 0  # suppressed by 30-min cooldown
+
+        # 6. Alert history read & clear endpoints
+        r_alerts = client.get("/api/settings/alerts")
+        assert r_alerts.status_code == 200
+        assert r_alerts.json()["unread_count"] >= 3
+
+        r_read = client.post("/api/settings/alerts/read", json={})
+        assert r_read.status_code == 200
+        assert r_read.json()["unread_count"] == 0
+
+        r_del = client.delete("/api/settings/alerts")
+        assert r_del.status_code == 200
+
+        # Restore defaults so local dev DB stays clean
+        sqlite_store.reset_user_settings()

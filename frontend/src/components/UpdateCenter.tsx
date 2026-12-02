@@ -70,7 +70,7 @@ export default function UpdateCenter() {
   if (!upState) {
     return (
       <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-indigo-300">
-        v0.2.0
+        v0.3.0
       </span>
     );
   }

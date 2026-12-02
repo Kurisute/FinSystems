@@ -6,7 +6,7 @@ function readArg(prefix, fallback) {
 }
 
 const port = readArg("--finsystems-port=", "18765");
-const appVersion = readArg("--finsystems-version=", "0.2.0");
+const appVersion = readArg("--finsystems-version=", "0.3.0");
 const apiBase = `http://127.0.0.1:${port}`;
 const wsUrl = `ws://127.0.0.1:${port}/ws/quotes`;
 
@@ -21,6 +21,9 @@ contextBridge.exposeInMainWorld("finsystemsDesktop", {
   checkForUpdates: (manual = true) => ipcRenderer.invoke("finsystems:update-check", manual),
   applyUpdate: () => ipcRenderer.invoke("finsystems:update-apply"),
   openExternalUrl: (url) => ipcRenderer.invoke("finsystems:open-external", url),
+  sendDesktopNotification: (payload) =>
+    ipcRenderer.invoke("finsystems:send-notification", payload),
+  setNativeTheme: (mode) => ipcRenderer.invoke("finsystems:set-theme", mode),
   onUpdateState: (callback) => {
     const listener = (_event, state) => callback(state);
     ipcRenderer.on("finsystems:update-state", listener);
