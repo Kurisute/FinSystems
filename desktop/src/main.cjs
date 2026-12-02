@@ -441,12 +441,24 @@ async function createDesktopWindow() {
 
   registerIpcHandlers();
 
+  const boundsFile = path.join(resolveUserRuntimeRoot(), "window-bounds.json");
+  let savedBounds = { width: 1480, height: 920, isMaximized: false };
+  try {
+    if (fs.existsSync(boundsFile)) {
+      savedBounds = { ...savedBounds, ...JSON.parse(fs.readFileSync(boundsFile, "utf8")) };
+    }
+  } catch {
+    // ignore invalid saved bounds
+  }
+
   const initialSlot = updater.getActiveSlot();
   mainWindow = new BrowserWindow({
-    width: 1480,
-    height: 920,
-    minWidth: 1100,
-    minHeight: 720,
+    width: savedBounds.width,
+    height: savedBounds.height,
+    x: typeof savedBounds.x === "number" ? savedBounds.x : undefined,
+    y: typeof savedBounds.y === "number" ? savedBounds.y : undefined,
+    minWidth: 760,
+    minHeight: 540,
     title: "FinSystems · 个人金融分析与量化估值终端",
     backgroundColor: "#020617",
     darkTheme: true,
@@ -462,8 +474,24 @@ async function createDesktopWindow() {
     },
   });
 
+  const persistWindowBounds = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    try {
+      const isMax = mainWindow.isMaximized();
+      const b = isMax ? savedBounds : mainWindow.getBounds();
+      fs.writeFileSync(boundsFile, JSON.stringify({ ...b, isMaximized: isMax }), "utf8");
+    } catch {
+      // ignore write failure
+    }
+  };
+  mainWindow.on("resize", persistWindowBounds);
+  mainWindow.on("move", persistWindowBounds);
+
   mainWindow.once("ready-to-show", () => {
     if (!process.argv.includes("--smoke-test") && !process.argv.includes("--ota-test")) {
+      if (savedBounds.isMaximized) {
+        mainWindow.maximize();
+      }
       mainWindow.show();
       mainWindow.focus();
       if (process.platform === "darwin") {

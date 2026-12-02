@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { CalendarClock, Globe2, PlusCircle, RefreshCw, TrendingUp } from "lucide-react";
 import { apiFetch, MacroOverview, MacroPoint } from "@/lib/api";
 
@@ -13,6 +13,22 @@ function MultiLineMacroSvg({
   subtitle: string;
   seriesList: Array<{ label: string; color: string; data: MacroPoint[] }>;
 }) {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const [dims, setDims] = useState({ width: 640, height: 250 });
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (rect && rect.width > 0 && rect.height > 0) {
+        setDims({ width: Math.floor(rect.width), height: Math.floor(rect.height) });
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
   const periods = Array.from(
     new Set(seriesList.flatMap((s) => s.data.map((d) => d.period)))
   ).sort();
@@ -25,14 +41,14 @@ function MultiLineMacroSvg({
   const maxV = values.length ? Math.ceil(Math.max(...values) + 0.5) : 6;
   const span = Math.max(0.5, maxV - minV);
 
-  const W = 640;
-  const H = 220;
-  const padL = 42;
+  const W = dims.width;
+  const H = dims.height;
+  const padL = 46;
   const padR = 18;
-  const padT = 18;
-  const padB = 28;
-  const plotW = W - padL - padR;
-  const plotH = H - padT - padB;
+  const padT = 16;
+  const padB = 26;
+  const plotW = Math.max(100, W - padL - padR);
+  const plotH = Math.max(80, H - padT - padB);
 
   const xOf = (period: string) => {
     const idx = periods.indexOf(period);
@@ -42,8 +58,8 @@ function MultiLineMacroSvg({
   const yOf = (val: number) => padT + (1 - (val - minV) / span) * plotH;
 
   return (
-    <div className="rounded-xl border border-slate-800 bg-slate-900/75 p-4">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+    <div className="flex flex-col rounded-xl border border-slate-800 bg-slate-900/75 p-4">
+      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-semibold text-slate-100">{title}</h3>
           <p className="text-xs text-slate-400">{subtitle}</p>
@@ -61,7 +77,8 @@ function MultiLineMacroSvg({
         </div>
       </div>
 
-      <svg viewBox={`0 0 ${W} ${H}`} className="h-56 w-full overflow-visible">
+      <div ref={wrapRef} className="h-[clamp(220px,28vh,360px)] w-full">
+        <svg width={W} height={H} className="block overflow-visible">
         {[0, 0.25, 0.5, 0.75, 1].map((t) => {
           const v = minV + span * (1 - t);
           const y = padT + t * plotH;
@@ -130,7 +147,8 @@ function MultiLineMacroSvg({
               {p}
             </text>
           ))}
-      </svg>
+        </svg>
+      </div>
     </div>
   );
 }

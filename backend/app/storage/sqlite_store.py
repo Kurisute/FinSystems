@@ -1,13 +1,63 @@
 from __future__ import annotations
 
+import copy
 import json
 import sqlite3
 import threading
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from app.core.config import settings
+
+
+DEFAULT_USER_SETTINGS: dict[str, Any] = {
+    "ui": {
+        "theme": "dark",            # "dark" | "light" | "system"
+        "up_down_color": "cn",      # "cn" (红涨绿跌) | "intl" (绿涨红跌)
+        "compact_mode": False,
+    },
+    "market": {
+        "primary_provider": "tencent",  # "tencent" | "eastmoney" | "sina" | "akshare" | "offline"
+        "auto_fallback": True,
+        "request_timeout_sec": 6.0,
+        "tushare_token": "",
+        "fred_api_key": "",
+        "custom_http_proxy": "",
+    },
+    "polling": {
+        "quote_poll_interval_sec": settings.quote_poll_interval_sec,
+        "background_refresh_interval_sec": 30,
+        "only_trading_hours": False,
+    },
+    "notifications": {
+        "enabled": True,
+        "desktop_native_enabled": True,
+        "in_app_banner_enabled": True,
+        "sound_enabled": True,
+        "webhook_enabled": False,
+        "webhook_provider": "feishu",   # "feishu" | "dingtalk" | "wecom" | "bark" | "telegram" | "custom"
+        "webhook_url": "",
+        "webhook_secret": "",
+        "cooldown_minutes": 30,
+        "rules": {
+            "below_target_buy": True,
+            "reach_intrinsic_value": True,
+            "pct_change_alert": True,
+            "pct_change_threshold": 5.0,
+        },
+    },
+}
+
+
+def _deep_merge_dict(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    merged = copy.deepcopy(base)
+    for k, v in (override or {}).items():
+        if isinstance(v, dict) and isinstance(merged.get(k), dict):
+            merged[k] = _deep_merge_dict(merged[k], v)
+        elif v is not None:
+            merged[k] = v
+    return merged
 
 
 DEFAULT_WATCHLIST = [
@@ -135,6 +185,7 @@ class SQLiteStore:
     def __init__(self, db_path: str | None = None) -> None:
         self.db_path = str(db_path or settings.sqlite_path)
         self._lock = threading.RLock()
+        self._settings_cache: dict[str, Any] | None = None
         self._init_schema()
         self._seed_defaults()
 
@@ -192,6 +243,27 @@ class SQLiteStore:
                     params_json TEXT NOT NULL,
                     result_json TEXT NOT NULL,
                     notes TEXT DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS user_settings (
+                    key TEXT PRIMARY KEY,
+                    value_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS alert_history (
+                    id TEXT PRIMARY KEY,
+                    symbol TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    rule_type TEXT NOT NULL,
+                    severity TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    message TEXT NOT NULL,
+                    price REAL,
+                    threshold_value REAL,
+                    channels_json TEXT DEFAULT '[]',
+                    is_read INTEGER DEFAULT 0,
                     created_at TEXT NOT NULL
                 );
                 """
@@ -490,6 +562,171 @@ class SQLiteStore:
                 d["result"] = json.loads(d.pop("result_json") or "{}")
                 out.append(d)
             return out
+
+    # --- User Settings & Alert History ---
+    def get_user_settings(self) -> dict[str, Any]:
+        with self._lock:
+            if self._settings_cache is not None:
+                return copy.deepcopy(self._settings_cache)
+            with self._connect() as conn:
+                row = conn.execute(
+                    "SELECT value_json FROM user_settings WHERE key = 'global'"
+                ).fetchone()
+                stored = json.loads(row["value_json"]) if row and row["value_json"] else {}
+                merged = _deep_merge_dict(DEFAULT_USER_SETTINGS, stored)
+                self._settings_cache = merged
+                return copy.deepcopy(merged)
+
+    def update_user_settings(self, patch: dict[str, Any]) -> dict[str, Any]:
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._lock:
+            current = self.get_user_settings()
+            merged = _deep_merge_dict(current, patch)
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO user_settings (key, value_json, updated_at)
+                    VALUES ('global', ?, ?)
+                    ON CONFLICT(key) DO UPDATE SET
+                        value_json = EXCLUDED.value_json,
+                        updated_at = EXCLUDED.updated_at
+                    """,
+                    (json.dumps(merged, ensure_ascii=False), now),
+                )
+            self._settings_cache = merged
+            return copy.deepcopy(merged)
+
+    def reset_user_settings(self) -> dict[str, Any]:
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._lock:
+            fresh = copy.deepcopy(DEFAULT_USER_SETTINGS)
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO user_settings (key, value_json, updated_at)
+                    VALUES ('global', ?, ?)
+                    ON CONFLICT(key) DO UPDATE SET
+                        value_json = EXCLUDED.value_json,
+                        updated_at = EXCLUDED.updated_at
+                    """,
+                    (json.dumps(fresh, ensure_ascii=False), now),
+                )
+            self._settings_cache = fresh
+            return copy.deepcopy(fresh)
+
+    def has_recent_alert(self, symbol: str, rule_type: str, cooldown_minutes: int) -> bool:
+        if cooldown_minutes <= 0:
+            return False
+        cutoff = (datetime.now() - timedelta(minutes=cooldown_minutes)).isoformat(timespec="seconds")
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT 1 FROM alert_history
+                WHERE symbol = ? AND rule_type = ? AND created_at >= ?
+                LIMIT 1
+                """,
+                (symbol, rule_type, cutoff),
+            ).fetchone()
+            return row is not None
+
+    def insert_alert_record(
+        self,
+        symbol: str,
+        name: str,
+        rule_type: str,
+        severity: str,
+        title: str,
+        message: str,
+        price: float | None = None,
+        threshold_value: float | None = None,
+        channels: list[str] | None = None,
+    ) -> dict[str, Any]:
+        alert_id = f"alt_{uuid.uuid4().hex[:10]}"
+        now = datetime.now().isoformat(timespec="seconds")
+        ch_list = channels or []
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO alert_history (
+                    id, symbol, name, rule_type, severity, title, message,
+                    price, threshold_value, channels_json, is_read, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (
+                    alert_id,
+                    symbol,
+                    name,
+                    rule_type,
+                    severity,
+                    title,
+                    message,
+                    price,
+                    threshold_value,
+                    json.dumps(ch_list, ensure_ascii=False),
+                    now,
+                ),
+            )
+            # Keep alert_history bounded to latest 300 entries
+            conn.execute(
+                """
+                DELETE FROM alert_history
+                WHERE id NOT IN (
+                    SELECT id FROM alert_history ORDER BY created_at DESC LIMIT 300
+                )
+                """
+            )
+        return {
+            "id": alert_id,
+            "symbol": symbol,
+            "name": name,
+            "rule_type": rule_type,
+            "severity": severity,
+            "title": title,
+            "message": message,
+            "price": price,
+            "threshold_value": threshold_value,
+            "channels": ch_list,
+            "is_read": False,
+            "created_at": now,
+        }
+
+    def list_alert_history(self, limit: int = 40, unread_only: bool = False) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            if unread_only:
+                rows = conn.execute(
+                    "SELECT * FROM alert_history WHERE is_read = 0 ORDER BY created_at DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM alert_history ORDER BY created_at DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+            out: list[dict[str, Any]] = []
+            for r in rows:
+                d = dict(r)
+                d["channels"] = json.loads(d.pop("channels_json") or "[]")
+                d["is_read"] = bool(d["is_read"])
+                out.append(d)
+            return out
+
+    def count_unread_alerts(self) -> int:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT COUNT(*) FROM alert_history WHERE is_read = 0").fetchone()
+            return int(row[0]) if row else 0
+
+    def mark_alerts_read(self, alert_id: str | None = None) -> int:
+        with self._lock, self._connect() as conn:
+            if alert_id:
+                cur = conn.execute("UPDATE alert_history SET is_read = 1 WHERE id = ?", (alert_id,))
+            else:
+                cur = conn.execute("UPDATE alert_history SET is_read = 1 WHERE is_read = 0")
+            return cur.rowcount
+
+    def clear_alert_history(self) -> int:
+        with self._lock, self._connect() as conn:
+            cur = conn.execute("DELETE FROM alert_history")
+            return cur.rowcount
 
 
 sqlite_store = SQLiteStore()

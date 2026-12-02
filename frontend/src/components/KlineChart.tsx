@@ -42,9 +42,12 @@ export default function KlineChart({
     const el = containerRef.current;
     if (!el) return;
 
+    const initWidth = Math.max(280, el.clientWidth);
+    const initHeight = Math.max(320, el.clientHeight);
+
     const chart = createChart(el, {
-      width: el.clientWidth,
-      height: 460,
+      width: initWidth,
+      height: initHeight,
       layout: {
         background: { type: ColorType.Solid, color: "#0b1120" },
         textColor: "#94a3b8",
@@ -56,7 +59,7 @@ export default function KlineChart({
       },
       rightPriceScale: {
         borderColor: "#1e293b",
-        scaleMargins: { top: 0.08, bottom: 0.25 },
+        scaleMargins: { top: 0.08, bottom: 0.24 },
       },
       timeScale: {
         borderColor: "#1e293b",
@@ -165,22 +168,32 @@ export default function KlineChart({
       chart.timeScale().fitContent();
     }
 
-    const handleResize = () => {
-      if (containerRef.current) {
-        chart.applyOptions({ width: containerRef.current.clientWidth });
-      }
-    };
-    window.addEventListener("resize", handleResize);
+    let rafId = 0;
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      if (width <= 0 || height <= 0) return;
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        chart.applyOptions({
+          width: Math.floor(width),
+          height: Math.max(280, Math.floor(height)),
+        });
+      });
+    });
+    ro.observe(el);
 
     return () => {
-      window.removeEventListener("resize", handleResize);
+      cancelAnimationFrame(rafId);
+      ro.disconnect();
       chart.remove();
     };
   }, [bars, macroMarkers, showMacroMarkers, targetBuyPrice, intrinsicValue]);
 
   return (
-    <div className="relative w-full rounded-xl border border-slate-800 bg-[#0b1120] p-2">
-      <div className="mb-1.5 flex flex-wrap items-center gap-4 px-2 text-xs text-slate-400">
+    <div className="flex h-full min-h-[360px] w-full flex-1 flex-col rounded-xl border border-slate-800 bg-[#0b1120] p-2">
+      <div className="mb-1.5 flex shrink-0 flex-wrap items-center gap-4 px-2 text-xs text-slate-400">
         <span className="flex items-center gap-1.5">
           <span className="inline-block h-2 w-2 rounded-full bg-amber-500" /> MA5
         </span>
@@ -197,7 +210,7 @@ export default function KlineChart({
           <span className="text-emerald-400">--- 安全边际买点: {targetBuyPrice.toFixed(2)}</span>
         ) : null}
       </div>
-      <div ref={containerRef} className="w-full" />
+      <div ref={containerRef} className="min-h-[320px] w-full flex-1 overflow-hidden" />
     </div>
   );
 }

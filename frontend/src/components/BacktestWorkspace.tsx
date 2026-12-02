@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Code2, Play, Plus, Save, ShieldCheck } from "lucide-react";
 import { apiFetch, BacktestRun, formatMoney, StrategyItem } from "@/lib/api";
 
@@ -9,15 +9,31 @@ interface BacktestWorkspaceProps {
 }
 
 function EquityCurveSvg({ curve }: { curve: BacktestRun["equity_curve"] }) {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const [dims, setDims] = useState({ width: 780, height: 260 });
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (rect && rect.width > 0 && rect.height > 0) {
+        setDims({ width: Math.floor(rect.width), height: Math.floor(rect.height) });
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
   if (!curve.length) return null;
-  const W = 780;
-  const H = 240;
+  const W = dims.width;
+  const H = dims.height;
   const padL = 56;
   const padR = 16;
   const padT = 16;
   const padB = 28;
-  const plotW = W - padL - padR;
-  const plotH = H - padT - padB;
+  const plotW = Math.max(120, W - padL - padR);
+  const plotH = Math.max(80, H - padT - padB);
 
   const base = curve[0].equity || 1;
   const eqNorm = curve.map((c) => (c.equity / base - 1) * 100);
@@ -48,43 +64,50 @@ function EquityCurveSvg({ curve }: { curve: BacktestRun["equity_curve"] }) {
         </div>
       </div>
 
-      <svg viewBox={`0 0 ${W} ${H}`} className="h-60 w-full">
-        {[0, 0.25, 0.5, 0.75, 1].map((t) => {
-          const val = minV + span * (1 - t);
-          const y = padT + t * plotH;
-          return (
-            <g key={t}>
-              <line
-                x1={padL}
-                x2={W - padR}
-                y1={y}
-                y2={y}
-                stroke="#1e293b"
-                strokeDasharray="3 3"
-              />
-              <text x={padL - 8} y={y + 4} textAnchor="end" className="fill-slate-500 text-[10px]">
-                {val >= 0 ? "+" : ""}
-                {val.toFixed(1)}%
-              </text>
-            </g>
-          );
-        })}
+      <div ref={wrapRef} className="h-[clamp(230px,30vh,380px)] w-full">
+        <svg width={W} height={H} className="block">
+          {[0, 0.25, 0.5, 0.75, 1].map((t) => {
+            const val = minV + span * (1 - t);
+            const y = padT + t * plotH;
+            return (
+              <g key={t}>
+                <line
+                  x1={padL}
+                  x2={W - padR}
+                  y1={y}
+                  y2={y}
+                  stroke="#1e293b"
+                  strokeDasharray="3 3"
+                />
+                <text
+                  x={padL - 8}
+                  y={y + 4}
+                  textAnchor="end"
+                  className="fill-slate-500 text-[10px]"
+                >
+                  {val >= 0 ? "+" : ""}
+                  {val.toFixed(1)}%
+                </text>
+              </g>
+            );
+          })}
 
-        <path d={bmPath} fill="none" stroke="#64748b" strokeWidth={1.6} strokeDasharray="4 3" />
-        <path d={eqPath} fill="none" stroke="#818cf8" strokeWidth={2.3} />
+          <path d={bmPath} fill="none" stroke="#64748b" strokeWidth={1.6} strokeDasharray="4 3" />
+          <path d={eqPath} fill="none" stroke="#818cf8" strokeWidth={2.3} />
 
-        {[0, Math.floor(curve.length / 2), curve.length - 1].map((idx) => (
-          <text
-            key={idx}
-            x={xOf(idx)}
-            y={H - 6}
-            textAnchor="middle"
-            className="fill-slate-500 text-[10px]"
-          >
-            {curve[idx]?.trade_date}
-          </text>
-        ))}
-      </svg>
+          {[0, Math.floor(curve.length / 2), curve.length - 1].map((idx) => (
+            <text
+              key={idx}
+              x={xOf(idx)}
+              y={H - 6}
+              textAnchor="middle"
+              className="fill-slate-500 text-[10px]"
+            >
+              {curve[idx]?.trade_date}
+            </text>
+          ))}
+        </svg>
+      </div>
     </div>
   );
 }
@@ -289,10 +312,16 @@ export default function BacktestWorkspace({ initialSymbol }: BacktestWorkspacePr
         </div>
       )}
 
-      {/* Strategy Library + Python Editor */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/70 p-3.5 lg:col-span-4">
-          <div className="flex items-center justify-between">
+      {/* Strategy Library + Python Editor (scales dynamically with window height) */}
+      <div
+        className={`grid grid-cols-1 gap-4 lg:grid-cols-12 ${
+          activeRun
+            ? "lg:h-[clamp(440px,52vh,680px)]"
+            : "lg:h-[calc(100vh-195px)] lg:min-h-[460px]"
+        }`}
+      >
+        <div className="flex min-h-0 flex-col gap-3 rounded-xl border border-slate-800 bg-slate-900/70 p-3.5 lg:col-span-4 xl:col-span-3">
+          <div className="flex shrink-0 items-center justify-between">
             <h3 className="text-xs font-semibold text-slate-200">本地策略库</h3>
             <button
               onClick={handleNewCustomStrategy}
@@ -302,7 +331,7 @@ export default function BacktestWorkspace({ initialSymbol }: BacktestWorkspacePr
             </button>
           </div>
 
-          <div className="space-y-1.5">
+          <div className="min-h-[140px] flex-1 space-y-1.5 overflow-y-auto pr-1">
             {strategies.map((s) => (
               <div
                 key={s.id}
@@ -338,7 +367,7 @@ export default function BacktestWorkspace({ initialSymbol }: BacktestWorkspacePr
         </div>
 
         {/* Python Strategy Editor */}
-        <div className="flex flex-col rounded-xl border border-slate-800 bg-slate-900/75 p-3.5 lg:col-span-8">
+        <div className="flex min-h-[380px] flex-col rounded-xl border border-slate-800 bg-slate-900/75 p-3.5 lg:col-span-8 xl:col-span-9">
           <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Code2 className="h-4 w-4 text-indigo-400" />

@@ -197,9 +197,9 @@ export default function MarketWorkspace({
     pct > 0 ? "text-red-400" : pct < 0 ? "text-emerald-400" : "text-slate-200";
 
   return (
-    <div className="space-y-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
       {/* Major Indices Strip */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="grid shrink-0 grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
         {indices.map((idx) => {
           const up = idx.pct_chg > 0;
           const down = idx.pct_chg < 0;
@@ -248,10 +248,10 @@ export default function MarketWorkspace({
         })}
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-12">
         {/* Left Sidebar: Watchlist & Search */}
-        <div className="flex flex-col rounded-xl border border-slate-800 bg-slate-900/70 p-3.5 lg:col-span-4 xl:col-span-3">
-          <div className="mb-3 flex items-center justify-between">
+        <div className="flex min-h-0 flex-col rounded-xl border border-slate-800 bg-slate-900/70 p-3.5 lg:col-span-4 xl:col-span-3">
+          <div className="mb-2.5 flex shrink-0 items-center justify-between">
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-semibold text-slate-100">A/H 股自选监控池</h2>
               <span
@@ -319,8 +319,8 @@ export default function MarketWorkspace({
             )}
           </div>
 
-          {/* Watchlist items */}
-          <div className="max-h-[540px] space-y-1.5 overflow-y-auto pr-1">
+          {/* Watchlist items (stretches vertically with window height) */}
+          <div className="max-h-[420px] min-h-[220px] flex-1 space-y-1.5 overflow-y-auto pr-1 lg:max-h-none">
             {watchlist.map((item) => {
               const q = item.quote || {};
               const qPct = q.pct_chg ?? 0;
@@ -404,9 +404,9 @@ export default function MarketWorkspace({
         </div>
 
         {/* Right Main Panel: Quote Header + Interactive K-line */}
-        <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4 lg:col-span-8 xl:col-span-9">
+        <div className="flex min-h-0 min-w-0 flex-col gap-2.5 rounded-xl border border-slate-800 bg-slate-900/70 p-3.5 lg:col-span-8 xl:col-span-9">
           {/* Stock Real-time Quote Header */}
-          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-800 pb-3.5">
+          <div className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-slate-800 pb-3">
             <div>
               <div className="flex items-center gap-2.5">
                 <h1 className="text-xl font-bold text-white">
@@ -455,7 +455,7 @@ export default function MarketWorkspace({
           </div>
 
           {/* Level-1 Market Metrics Grid */}
-          <div className="grid grid-cols-3 gap-3 text-xs sm:grid-cols-4 md:grid-cols-8">
+          <div className="grid shrink-0 grid-cols-4 gap-2 text-xs md:grid-cols-8">
             {[
               ["今开", formatMoney(activeQuote?.open)],
               ["最高", formatMoney(activeQuote?.high)],
@@ -482,7 +482,7 @@ export default function MarketWorkspace({
           </div>
 
           {/* Chart Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-xs">
                 {(

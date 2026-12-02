@@ -34,35 +34,35 @@ export default function HomePage() {
       id: "market",
       label: "A/H 股实时看盘",
       sub: "盘口 · 复权K线 · 买点监控",
-      icon: <CandlestickChart className="h-4 w-4" />,
+      icon: <CandlestickChart className="h-4 w-4 shrink-0" />,
     },
     {
       id: "macro",
       label: "宏观与利率决策",
       sub: "FOMC · LPR · CPI/PPI",
-      icon: <Globe2 className="h-4 w-4" />,
+      icon: <Globe2 className="h-4 w-4 shrink-0" />,
     },
     {
       id: "valuation",
       label: "DCF 价值投资估算",
       sub: "自由现金流 · 反向DCF · 敏感性",
-      icon: <Calculator className="h-4 w-4" />,
+      icon: <Calculator className="h-4 w-4 shrink-0" />,
     },
     {
       id: "backtest",
       label: "量化策略与回测",
       sub: "自定义Python · A股T+1 / 港股T+0",
-      icon: <FlaskConical className="h-4 w-4" />,
+      icon: <FlaskConical className="h-4 w-4 shrink-0" />,
     },
   ];
 
   return (
-    <div className="flex min-h-screen flex-col">
-      {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-40 border-b border-slate-800/90 bg-slate-950/90 backdrop-blur">
-        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-950 text-slate-100">
+      {/* Top Navigation Bar (fixed height shrink-0, full fluid width) */}
+      <header className="z-40 shrink-0 border-b border-slate-800/90 bg-slate-950/95 backdrop-blur">
+        <div className="flex w-full flex-wrap items-center justify-between gap-2.5 px-3.5 py-2 sm:px-5">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500 to-cyan-500 text-white shadow-lg shadow-indigo-500/20">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500 to-cyan-500 text-white shadow-lg shadow-indigo-500/20">
               <TrendingUp className="h-4 w-4" />
             </div>
             <div>
@@ -84,7 +84,7 @@ export default function HomePage() {
                   </>
                 )}
               </div>
-              <p className="text-[11px] text-slate-400">
+              <p className="hidden text-[11px] text-slate-400 xl:block">
                 个人金融投研终端 · A/H股量价 · 宏观定价 · 自由现金流估值 · 量化回测
               </p>
             </div>
@@ -97,7 +97,7 @@ export default function HomePage() {
                 <button
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center gap-2 rounded-xl px-3.5 py-2 text-left transition ${
+                  className={`flex items-center gap-2 rounded-xl px-3 py-1.5 text-left transition ${
                     active
                       ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/25"
                       : "bg-slate-900/80 text-slate-300 hover:bg-slate-800 hover:text-white"
@@ -107,7 +107,7 @@ export default function HomePage() {
                   <div>
                     <div className="text-xs font-semibold leading-none">{tab.label}</div>
                     <div
-                      className={`mt-1 text-[10px] leading-none ${
+                      className={`mt-1 hidden text-[10px] leading-none md:block ${
                         active ? "text-indigo-200" : "text-slate-500"
                       }`}
                     >
@@ -121,8 +121,12 @@ export default function HomePage() {
         </div>
       </header>
 
-      {/* Active Workspace */}
-      <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 py-4 sm:px-6">
+      {/* Active Fluid Workspace */}
+      <main
+        className={`flex min-h-0 w-full flex-1 flex-col px-3.5 py-3 sm:px-5 ${
+          activeTab === "market" ? "overflow-y-auto lg:overflow-hidden" : "overflow-y-auto"
+        }`}
+      >
         {activeTab === "market" && (
           <MarketWorkspace
             selectedSymbol={selectedSymbol}
