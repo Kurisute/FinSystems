@@ -145,15 +145,19 @@ def get_or_estimate_financials(symbol: str) -> dict[str, Any]:
             for idx in range(3)
         ]
 
-    # Macro risk-free rate anchor from Module 2
+    # Macro risk-free rate anchor from Module 2 (enforcing a 2.0% floor for conservative valuation)
+    min_rf_pct = 2.0
     macro_map = duck_store.get_latest_macro_map()
-    rf_anchor = (
-        (macro_map.get("CN_10Y") or {}).get("actual", 1.85)
+    raw_rf_val = (
+        (macro_map.get("CN_10Y") or {}).get("actual")
         if p.market == "CN"
-        else (macro_map.get("US_10Y") or {}).get("actual", 4.12)
+        else (macro_map.get("US_10Y") or {}).get("actual")
     )
+    raw_rf_pct = round(float(raw_rf_val if raw_rf_val is not None else (1.85 if p.market == "CN" else 4.12)), 4)
+    rf_anchor = round(max(min_rf_pct, raw_rf_pct), 4)
+    rf_floor_applied = raw_rf_pct < min_rf_pct
     suggested_erp = 0.060 if p.market == "CN" else 0.052
-    suggested_wacc = round(float(rf_anchor) / 100.0 + suggested_erp, 4)
+    suggested_wacc = round(rf_anchor / 100.0 + suggested_erp, 4)
 
     latest = fin_rows[-1]
     # Historical FCFF CAGR if >= 2 positive years
@@ -174,6 +178,8 @@ def get_or_estimate_financials(symbol: str) -> dict[str, Any]:
         "market_cap_yi": quote.get("market_cap_yi", 0.0),
         "is_estimated_baseline": is_estimated,
         "macro_rf_pct": rf_anchor,
+        "raw_macro_rf_pct": raw_rf_pct,
+        "rf_floor_applied": rf_floor_applied,
         "suggested_wacc": suggested_wacc,
         "historical_fcff_cagr": hist_cagr,
         "financials": fin_rows,

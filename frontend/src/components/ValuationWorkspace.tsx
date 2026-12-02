@@ -19,6 +19,8 @@ interface FundamentalsResponse {
   market_cap_yi: number;
   is_estimated_baseline: boolean;
   macro_rf_pct: number;
+  raw_macro_rf_pct?: number;
+  rf_floor_applied?: boolean;
   suggested_wacc: number;
   historical_fcff_cagr: number;
   financials: FinancialYear[];
@@ -195,8 +197,13 @@ export default function ValuationWorkspace({ initialSymbol }: ValuationWorkspace
               </div>
               <div className="font-mono text-xs text-slate-400">
                 当前市价: <strong className="text-white">{formatMoney(meta.current_price)}</strong>{" "}
-                {meta.currency} · PE(TTM): {meta.pe_ttm || "--"} · 宏观无风险锚(10Y国债):{" "}
+                {meta.currency} · PE(TTM): {meta.pe_ttm || "--"} · 估值无风险利率锚:{" "}
                 <span className="text-indigo-300">{meta.macro_rf_pct}%</span>
+                {meta.rf_floor_applied && meta.raw_macro_rf_pct !== undefined && (
+                  <span className="ml-1 text-[11px] text-amber-300">
+                    (保底≥2%，实盘10Y国债 {meta.raw_macro_rf_pct}%)
+                  </span>
+                )}
               </div>
             </div>
 

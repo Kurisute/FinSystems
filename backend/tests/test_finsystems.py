@@ -104,7 +104,12 @@ def test_end_to_end_api_routes() -> None:
         assert "CN_CPI_YOY" in macro_data["latest"]
         assert "CN_PPI_YOY" in macro_data["latest"]
 
-        # 4. Valuation fundamentals & DCF calculation
+        # 4. Valuation fundamentals & DCF calculation (including >=2.0% risk-free rate floor)
+        r_fund_cn = client.get("/api/valuation/fundamentals/600519.SH")
+        assert r_fund_cn.status_code == 200
+        assert r_fund_cn.json()["macro_rf_pct"] >= 2.0
+        assert r_fund_cn.json()["suggested_wacc"] >= 0.08
+
         r_fund = client.get("/api/valuation/fundamentals/00700.HK")
         assert r_fund.status_code == 200
         defaults = r_fund.json()["defaults"]
