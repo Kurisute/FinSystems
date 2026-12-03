@@ -93,7 +93,24 @@ export interface MacroEvent {
   summary: string;
 }
 
+export interface MacroCalendarItem {
+  id: string;
+  date: string;
+  time: string;
+  region: string;
+  category: string;
+  short_tag: string;
+  title: string;
+  status: "released" | "upcoming";
+  days_from_today: number;
+  actual: string;
+  forecast: string;
+  previous: string;
+  importance: "HIGH" | "MEDIUM" | string;
+}
+
 export interface MacroOverview {
+  today?: string;
   latest: Record<string, MacroPoint>;
   derived: {
     us_cn_10y_spread_bp: number;
@@ -102,6 +119,7 @@ export interface MacroOverview {
   };
   series: Record<string, MacroPoint[]>;
   events: MacroEvent[];
+  calendar?: MacroCalendarItem[];
   fred_configured: boolean;
 }
 

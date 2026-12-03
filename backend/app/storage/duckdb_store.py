@@ -91,7 +91,20 @@ class DuckDBStore:
                     roe DOUBLE,
                     PRIMARY KEY (symbol, fiscal_year)
                 );
+
+                CREATE TABLE IF NOT EXISTS financial_sync_meta (
+                    symbol VARCHAR PRIMARY KEY,
+                    data_source VARCHAR,
+                    report_currency VARCHAR,
+                    latest_interim_text VARCHAR DEFAULT '',
+                    diagnostics_json VARCHAR DEFAULT '{}',
+                    synced_at TIMESTAMP
+                );
                 """
+            )
+            # Ensure forward-compatible column migration if table already existed
+            self._conn.execute(
+                "ALTER TABLE financial_sync_meta ADD COLUMN IF NOT EXISTS diagnostics_json VARCHAR DEFAULT '{}'"
             )
 
     def upsert_security(
@@ -281,6 +294,64 @@ class DuckDBStore:
                     [limit],
                 ).fetchdf()
         return df.where(pd.notnull(df), None).to_dict(orient="records")
+
+    def replace_symbol_financials(
+        self,
+        symbol: str,
+        rows: list[tuple[Any, ...]],
+        data_source: str,
+        report_currency: str,
+        latest_interim_text: str = "",
+        diagnostics_json: str = "{}",
+    ) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM financial_annual WHERE symbol = ?", [symbol])
+            if rows:
+                self._conn.executemany(
+                    """
+                    INSERT INTO financial_annual (
+                        symbol, fiscal_year, ann_date, currency, revenue, net_income,
+                        operating_cf, capex, fcff, cash_and_equiv, total_debt,
+                        minority_interest, shares_outstanding, roe
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    rows,
+                )
+            self._conn.execute(
+                """
+                INSERT INTO financial_sync_meta (
+                    symbol, data_source, report_currency, latest_interim_text, diagnostics_json, synced_at
+                ) VALUES (?, ?, ?, ?, ?, now())
+                ON CONFLICT (symbol) DO UPDATE SET
+                    data_source = EXCLUDED.data_source,
+                    report_currency = EXCLUDED.report_currency,
+                    latest_interim_text = EXCLUDED.latest_interim_text,
+                    diagnostics_json = EXCLUDED.diagnostics_json,
+                    synced_at = EXCLUDED.synced_at
+                """,
+                [symbol, data_source, report_currency, latest_interim_text, diagnostics_json],
+            )
+
+    def get_financial_sync_meta(self, symbol: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT symbol, data_source, report_currency, latest_interim_text, diagnostics_json, synced_at
+                FROM financial_sync_meta
+                WHERE symbol = ?
+                """,
+                [symbol],
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "symbol": row[0],
+            "data_source": row[1],
+            "report_currency": row[2],
+            "latest_interim_text": row[3] or "",
+            "diagnostics_json": row[4] or "{}",
+            "synced_at": row[5],
+        }
 
     def upsert_financials(self, rows: list[tuple[Any, ...]]) -> None:
         if not rows:

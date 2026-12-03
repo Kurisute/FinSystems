@@ -34,12 +34,24 @@ class DCFCalculateRequest(BaseModel):
 
 
 @router.get("/fundamentals/{symbol}")
-async def get_fundamentals(symbol: str) -> dict[str, Any]:
+async def get_fundamentals(
+    symbol: str,
+    refresh: bool = Query(False, description="Force refresh audited financials from AKShare"),
+) -> dict[str, Any]:
     try:
         p = normalize_symbol(symbol)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return await asyncio.to_thread(get_or_estimate_financials, p.symbol)
+    return await asyncio.to_thread(get_or_estimate_financials, p.symbol, refresh)
+
+
+@router.post("/fundamentals/{symbol}/sync")
+async def sync_fundamentals_endpoint(symbol: str) -> dict[str, Any]:
+    try:
+        p = normalize_symbol(symbol)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return await asyncio.to_thread(get_or_estimate_financials, p.symbol, True)
 
 
 @router.post("/dcf")

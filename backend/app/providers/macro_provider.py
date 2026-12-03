@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import calendar
+from datetime import date, datetime, timedelta, timezone
 import logging
 from typing import Any
 import httpx
@@ -305,7 +307,18 @@ class MacroDataService:
         cn_cpi = (latest_map.get("CN_CPI_YOY") or {}).get("actual") or 0.9
         cn_ppi = (latest_map.get("CN_PPI_YOY") or {}).get("actual") or 0.3
 
+        stored_events = duck_store.get_macro_events(limit=40)
+        tz_cn = timezone(timedelta(hours=8))
+        today_cn = datetime.now(tz_cn).date()
+        calendar_items = self.build_macro_calendar(
+            latest_map=latest_map,
+            all_series=all_series,
+            stored_events=stored_events,
+            ref_date=today_cn,
+        )
+
         return {
+            "today": today_cn.isoformat(),
             "latest": latest_map,
             "derived": {
                 "us_cn_10y_spread_bp": round((us10 - cn10) * 100.0, 1),
@@ -313,9 +326,319 @@ class MacroDataService:
                 "cn_real_rate_approx": round(cn10 - cn_cpi, 2),
             },
             "series": grouped_series,
-            "events": duck_store.get_macro_events(limit=30),
+            "events": stored_events,
+            "calendar": calendar_items,
             "fred_configured": bool(self._get_fred_key()),
         }
+
+    @staticmethod
+    def _shift_to_business_day(d: date) -> date:
+        if d.weekday() == 5:
+            return d + timedelta(days=2)
+        if d.weekday() == 6:
+            return d + timedelta(days=1)
+        return d
+
+    @staticmethod
+    def _nth_weekday_of_month(year: int, month: int, weekday: int, n: int) -> date:
+        first = date(year, month, 1)
+        offset = (weekday - first.weekday()) % 7
+        return first + timedelta(days=offset + 7 * (n - 1))
+
+    @classmethod
+    def _is_us_dst(cls, d: date) -> bool:
+        """US DST runs from 2nd Sunday in March to 1st Sunday in November."""
+        if d.month < 3 or d.month > 11:
+            return False
+        if 3 < d.month < 11:
+            return True
+        if d.month == 3:
+            dst_start = cls._nth_weekday_of_month(d.year, 3, 6, 2)
+            return d >= dst_start
+        dst_end = cls._nth_weekday_of_month(d.year, 11, 6, 1)
+        return d < dst_end
+
+    @classmethod
+    def _default_time_and_tag(cls, region: str, category: str, d: date, title: str = "") -> tuple[str, str]:
+        us_dst = cls._is_us_dst(d)
+        cat = (category or "").upper()
+        reg = (region or "CN").upper()
+        if reg == "US":
+            if cat == "FOMC" or "FOMC" in title.upper() or "美联储" in title:
+                return ("02:00" if us_dst else "03:00", "FOMC议息")
+            if cat == "EMPLOYMENT" or "非农" in title:
+                return ("20:30" if us_dst else "21:30", "美国非农")
+            if cat == "INFLATION" or "CPI" in title.upper() or "PCE" in title.upper():
+                return ("20:30" if us_dst else "21:30", "美国CPI")
+            return ("21:30", "美国宏观")
+        else:
+            if cat == "RATE_DECISION" or "LPR" in title.upper() or "降准" in title or "MLF" in title.upper():
+                return ("09:00", "央行LPR")
+            if cat == "PMI" or "PMI" in title.upper():
+                return ("09:30", "中国PMI")
+            if cat == "INFLATION" or "CPI" in title.upper() or "PPI" in title.upper():
+                return ("09:30", "中国CPI/PPI")
+            return ("09:30", "中国宏观")
+
+    @classmethod
+    def build_macro_calendar(
+        cls,
+        latest_map: dict[str, dict[str, Any]],
+        all_series: list[dict[str, Any]],
+        stored_events: list[dict[str, Any]],
+        ref_date: date,
+    ) -> list[dict[str, Any]]:
+        """Build unified calendar of recently released and upcoming CN/US macro updates (UTC+8)."""
+        items_by_key: dict[str, dict[str, Any]] = {}
+
+        # Lookup recent series actuals by (indicator_id, YYYY-MM)
+        series_lookup: dict[tuple[str, str], dict[str, Any]] = {}
+        for s in all_series:
+            series_lookup[(s["indicator_id"], s["period"])] = s
+
+        lpr1 = (latest_map.get("CN_LPR_1Y") or {}).get("actual")
+        lpr5 = (latest_map.get("CN_LPR_5Y") or {}).get("actual")
+        prev_lpr_str = f"{lpr1}% / {lpr5}%" if (lpr1 is not None and lpr5 is not None) else ""
+        prev_cn_cpi = (latest_map.get("CN_CPI_YOY") or {}).get("actual")
+        prev_cn_ppi = (latest_map.get("CN_PPI_YOY") or {}).get("actual")
+        prev_cn_inf = (
+            f"{prev_cn_cpi:+.1f}% / {prev_cn_ppi:+.1f}%"
+            if (prev_cn_cpi is not None and prev_cn_ppi is not None)
+            else ""
+        )
+        prev_us_cpi = (latest_map.get("US_CPI_YOY") or {}).get("actual")
+        prev_us_ffr = (latest_map.get("US_FFR") or {}).get("actual")
+
+        # 1. Add stored historical & user-recorded events first (highest priority)
+        covered_month_slots: set[tuple[str, str, str]] = set()
+        for ev in stored_events:
+            try:
+                ev_dt = date.fromisoformat(str(ev["event_date"])[:10])
+            except ValueError:
+                continue
+            # Include events within [-120 days, +180 days] in the interactive calendar
+            delta_days = (ev_dt - ref_date).days
+            if delta_days < -120 or delta_days > 180:
+                continue
+
+            tm, short_tag = cls._default_time_and_tag(
+                ev["region"], ev["category"], ev_dt, ev.get("title", "")
+            )
+            has_actual = bool(str(ev.get("actual") or "").strip())
+            status = "released" if (ev_dt < ref_date or has_actual) else "upcoming"
+            ym_key = ev_dt.strftime("%Y-%m")
+            covered_month_slots.add((ym_key, ev["region"], short_tag))
+
+            items_by_key[ev["event_id"]] = {
+                "id": ev["event_id"],
+                "date": ev_dt.isoformat(),
+                "time": tm,
+                "region": ev["region"],
+                "category": ev["category"],
+                "short_tag": short_tag,
+                "title": ev["title"],
+                "status": status,
+                "days_from_today": delta_days,
+                "actual": ev.get("actual") or "",
+                "forecast": ev.get("forecast") or "",
+                "previous": ev.get("previous") or "",
+                "importance": (ev.get("impact") or "HIGH").upper(),
+            }
+
+        # 2. Generate recurring official CN & US release schedule across [-2 months .. +3 months]
+        for month_offset in range(-2, 4):
+            total_m = (ref_date.year * 12 + (ref_date.month - 1)) + month_offset
+            yr, mo = divmod(total_m, 12)
+            mo += 1
+            ym_str = f"{yr:04d}-{mo:02d}"
+
+            prev_total_m = total_m - 1
+            prev_yr, prev_mo_zero = divmod(prev_total_m, 12)
+            prev_mo = prev_mo_zero + 1
+            prev_ym_str = f"{prev_yr:04d}-{prev_mo:02d}"
+
+            # (A) US Nonfarm Payrolls (1st Friday of month; 2nd Friday if Jan 1 is Friday)
+            nfp_dt = cls._nth_weekday_of_month(yr, mo, 4, 1)
+            if mo == 1 and nfp_dt.day == 1:
+                nfp_dt = cls._nth_weekday_of_month(yr, mo, 4, 2)
+            if (ym_str, "US", "美国非农") not in covered_month_slots:
+                tm, tag = cls._default_time_and_tag("US", "EMPLOYMENT", nfp_dt, "非农")
+                delta = (nfp_dt - ref_date).days
+                if -75 <= delta <= 120:
+                    items_by_key[f"sched_us_nfp_{ym_str}"] = {
+                        "id": f"sched_us_nfp_{ym_str}",
+                        "date": nfp_dt.isoformat(),
+                        "time": tm,
+                        "region": "US",
+                        "category": "EMPLOYMENT",
+                        "short_tag": tag,
+                        "title": f"美国 {prev_mo} 月季调后非农就业人口 & 失业率公布",
+                        "status": "released" if nfp_dt < ref_date else "upcoming",
+                        "days_from_today": delta,
+                        "actual": "已发布" if nfp_dt < ref_date else "",
+                        "forecast": "",
+                        "previous": "",
+                        "importance": "HIGH",
+                    }
+
+            # (B) China CPI & PPI YoY (9th of month, shifted off Sunday -> 10th)
+            cn_cpi_row = series_lookup.get(("CN_CPI_YOY", prev_ym_str))
+            cn_ppi_row = series_lookup.get(("CN_PPI_YOY", prev_ym_str))
+            if (ym_str, "CN", "中国CPI/PPI") not in covered_month_slots:
+                if cn_cpi_row and cn_cpi_row.get("release_date"):
+                    cn_inf_dt = date.fromisoformat(str(cn_cpi_row["release_date"])[:10])
+                else:
+                    cand = date(yr, mo, 9)
+                    cn_inf_dt = cand + timedelta(days=1) if cand.weekday() == 6 else cand
+                delta = (cn_inf_dt - ref_date).days
+                if -75 <= delta <= 120:
+                    act_str = (
+                        f"{cn_cpi_row['actual']:+.1f}% / {cn_ppi_row['actual']:+.1f}%"
+                        if (cn_cpi_row and cn_ppi_row and cn_cpi_row.get("actual") is not None)
+                        else ("已发布" if cn_inf_dt < ref_date else "")
+                    )
+                    items_by_key[f"sched_cn_inf_{ym_str}"] = {
+                        "id": f"sched_cn_inf_{ym_str}",
+                        "date": cn_inf_dt.isoformat(),
+                        "time": "09:30",
+                        "region": "CN",
+                        "category": "INFLATION",
+                        "short_tag": "中国CPI/PPI",
+                        "title": f"国家统计局公布 {prev_mo} 月 CPI 与 PPI 同比数据",
+                        "status": "released" if cn_inf_dt < ref_date else "upcoming",
+                        "days_from_today": delta,
+                        "actual": act_str,
+                        "forecast": "",
+                        "previous": prev_cn_inf,
+                        "importance": "HIGH",
+                    }
+
+            # (C) US CPI YoY (~12th of month business day)
+            us_cpi_row = series_lookup.get(("US_CPI_YOY", prev_ym_str))
+            if (ym_str, "US", "美国CPI") not in covered_month_slots:
+                if us_cpi_row and us_cpi_row.get("release_date"):
+                    us_cpi_dt = date.fromisoformat(str(us_cpi_row["release_date"])[:10])
+                else:
+                    us_cpi_dt = cls._shift_to_business_day(date(yr, mo, 12))
+                delta = (us_cpi_dt - ref_date).days
+                if -75 <= delta <= 120:
+                    tm, tag = cls._default_time_and_tag("US", "INFLATION", us_cpi_dt, "CPI")
+                    act_str = (
+                        f"{us_cpi_row['actual']}%"
+                        if (us_cpi_row and us_cpi_row.get("actual") is not None)
+                        else ("已发布" if us_cpi_dt < ref_date else "")
+                    )
+                    items_by_key[f"sched_us_cpi_{ym_str}"] = {
+                        "id": f"sched_us_cpi_{ym_str}",
+                        "date": us_cpi_dt.isoformat(),
+                        "time": tm,
+                        "region": "US",
+                        "category": "INFLATION",
+                        "short_tag": tag,
+                        "title": f"美国 {prev_mo} 月未季调 CPI 年率公布",
+                        "status": "released" if us_cpi_dt < ref_date else "upcoming",
+                        "days_from_today": delta,
+                        "actual": act_str,
+                        "forecast": "",
+                        "previous": f"{prev_us_cpi}%" if prev_us_cpi is not None else "",
+                        "importance": "HIGH",
+                    }
+
+            # (D) China LPR 1Y / 5Y Rate Decision (20th of month, shifted to next business day)
+            lpr_row = series_lookup.get(("CN_LPR_1Y", ym_str))
+            if (ym_str, "CN", "央行LPR") not in covered_month_slots:
+                if lpr_row and lpr_row.get("release_date"):
+                    lpr_dt = date.fromisoformat(str(lpr_row["release_date"])[:10])
+                else:
+                    lpr_dt = cls._shift_to_business_day(date(yr, mo, 20))
+                delta = (lpr_dt - ref_date).days
+                if -75 <= delta <= 120:
+                    lpr5_row = series_lookup.get(("CN_LPR_5Y", ym_str))
+                    act_str = (
+                        f"{lpr_row['actual']:.2f}% / {lpr5_row['actual']:.2f}%"
+                        if (lpr_row and lpr5_row and lpr_row.get("actual") is not None)
+                        else ("已发布" if lpr_dt < ref_date else "")
+                    )
+                    items_by_key[f"sched_cn_lpr_{ym_str}"] = {
+                        "id": f"sched_cn_lpr_{ym_str}",
+                        "date": lpr_dt.isoformat(),
+                        "time": "09:00",
+                        "region": "CN",
+                        "category": "RATE_DECISION",
+                        "short_tag": "央行LPR",
+                        "title": f"中国人民银行公布 {mo} 月 1年期 / 5年期以上 LPR 报价",
+                        "status": "released" if lpr_dt < ref_date else "upcoming",
+                        "days_from_today": delta,
+                        "actual": act_str,
+                        "forecast": "",
+                        "previous": prev_lpr_str,
+                        "importance": "HIGH",
+                    }
+
+            # (E) Federal Reserve FOMC Rate Decision (8 meetings/yr: Jan, Mar, May, Jun, Jul, Sep, Nov, Dec)
+            if mo in (1, 3, 5, 6, 7, 9, 11, 12) and (ym_str, "US", "FOMC议息") not in covered_month_slots:
+                ffr_row = series_lookup.get(("US_FFR", ym_str))
+                if ffr_row and ffr_row.get("release_date"):
+                    fomc_dt = date.fromisoformat(str(ffr_row["release_date"])[:10]) + timedelta(days=1)
+                elif mo in (3, 6, 9, 12):
+                    # Quarterly SEP dot-plot meetings: 3rd Thursday Beijing time (3rd Wednesday ET)
+                    fomc_dt = cls._nth_weekday_of_month(yr, mo, 3, 3)
+                elif mo in (5, 11):
+                    fomc_dt = cls._nth_weekday_of_month(yr, mo, 3, 1)
+                else:
+                    fomc_dt = cls._nth_weekday_of_month(yr, mo, 3, 4)
+
+                delta = (fomc_dt - ref_date).days
+                if -75 <= delta <= 120:
+                    tm, tag = cls._default_time_and_tag("US", "FOMC", fomc_dt, "FOMC")
+                    has_sep = "（含经济预测与点阵图 SEP）" if mo in (3, 6, 9, 12) else ""
+                    act_str = (
+                        f"{ffr_row['actual']:.2f}%"
+                        if (ffr_row and ffr_row.get("actual") is not None)
+                        else ("已决议" if fomc_dt < ref_date else "")
+                    )
+                    items_by_key[f"sched_us_fomc_{ym_str}"] = {
+                        "id": f"sched_us_fomc_{ym_str}",
+                        "date": fomc_dt.isoformat(),
+                        "time": tm,
+                        "region": "US",
+                        "category": "FOMC",
+                        "short_tag": tag,
+                        "title": f"美联储 FOMC 利率决议与鲍威尔新闻发布会{has_sep}",
+                        "status": "released" if fomc_dt < ref_date else "upcoming",
+                        "days_from_today": delta,
+                        "actual": act_str,
+                        "forecast": "",
+                        "previous": f"{prev_us_ffr:.2f}%" if prev_us_ffr is not None else "",
+                        "importance": "HIGH",
+                    }
+
+            # (F) China Official Manufacturing PMI (Last day of month 09:30)
+            last_day = calendar.monthrange(yr, mo)[1]
+            pmi_dt = date(yr, mo, last_day)
+            delta_pmi = (pmi_dt - ref_date).days
+            if -60 <= delta_pmi <= 90 and (ym_str, "CN", "中国PMI") not in covered_month_slots:
+                items_by_key[f"sched_cn_pmi_{ym_str}"] = {
+                    "id": f"sched_cn_pmi_{ym_str}",
+                    "date": pmi_dt.isoformat(),
+                    "time": "09:30",
+                    "region": "CN",
+                    "category": "PMI",
+                    "short_tag": "中国PMI",
+                    "title": f"国家统计局公布 {mo} 月官方制造业 / 非制造业 PMI",
+                    "status": "released" if pmi_dt < ref_date else "upcoming",
+                    "days_from_today": delta_pmi,
+                    "actual": "已发布" if pmi_dt < ref_date else "",
+                    "forecast": "",
+                    "previous": "",
+                    "importance": "MEDIUM",
+                }
+
+        sorted_items = sorted(
+            items_by_key.values(),
+            key=lambda x: (x["date"], x["time"], x["id"]),
+        )
+        return sorted_items
 
 
 macro_service = MacroDataService()

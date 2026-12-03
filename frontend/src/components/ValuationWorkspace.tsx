@@ -1,11 +1,26 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { BookmarkCheck, Calculator, CheckCircle2, Info, Search } from "lucide-react";
+import { AlertTriangle, BookmarkCheck, Calculator, CheckCircle2, Info, RefreshCw, Search, ShieldCheck } from "lucide-react";
 import { apiFetch, DCFInputs, DCFResult, FinancialYear, formatMoney } from "@/lib/api";
 
 interface ValuationWorkspaceProps {
   initialSymbol: string;
+}
+
+interface FCFFPreset {
+  id: string;
+  label: string;
+  value_yi: number;
+  desc: string;
+  recommended?: boolean;
+}
+
+interface CashAccrualAlert {
+  triggered: boolean;
+  direction: string;
+  ocf_to_ni_ratio: number;
+  message: string;
 }
 
 interface FundamentalsResponse {
@@ -18,6 +33,13 @@ interface FundamentalsResponse {
   pb: number;
   market_cap_yi: number;
   is_estimated_baseline: boolean;
+  data_source?: string;
+  synced_at?: string;
+  cache_ttl_hours?: number;
+  latest_interim_text?: string;
+  sync_warning?: string;
+  cash_accrual_alert?: CashAccrualAlert | null;
+  fcff_presets?: FCFFPreset[];
   macro_rf_pct: number;
   raw_macro_rf_pct?: number;
   rf_floor_applied?: boolean;
@@ -64,6 +86,7 @@ export default function ValuationWorkspace({ initialSymbol }: ValuationWorkspace
   const [savedBanner, setSavedBanner] = useState(false);
   const [snapshots, setSnapshots] = useState<SnapshotRecord[]>([]);
   const [loading, setLoading] = useState(false);
+  const [syncingReport, setSyncingReport] = useState(false);
 
   const runCalculation = useCallback(
     async (
@@ -98,12 +121,17 @@ export default function ValuationWorkspace({ initialSymbol }: ValuationWorkspace
   );
 
   const loadFundamentals = useCallback(
-    async (sym: string) => {
-      setLoading(true);
+    async (sym: string, forceRefresh = false) => {
+      if (forceRefresh) setSyncingReport(true);
+      else setLoading(true);
       try {
+        const endpoint = forceRefresh
+          ? `/api/valuation/fundamentals/${encodeURIComponent(sym)}/sync`
+          : `/api/valuation/fundamentals/${encodeURIComponent(sym)}`;
         const [fund, snapRes] = await Promise.all([
           apiFetch<FundamentalsResponse>(
-            `/api/valuation/fundamentals/${encodeURIComponent(sym)}`
+            endpoint,
+            forceRefresh ? { method: "POST" } : undefined
           ),
           apiFetch<{ snapshots: SnapshotRecord[] }>("/api/valuation/snapshots"),
         ]);
@@ -116,6 +144,7 @@ export default function ValuationWorkspace({ initialSymbol }: ValuationWorkspace
         alert(err instanceof Error ? err.message : "加载基本面数据失败");
       } finally {
         setLoading(false);
+        setSyncingReport(false);
       }
     },
     [runCalculation]
@@ -181,7 +210,7 @@ export default function ValuationWorkspace({ initialSymbol }: ValuationWorkspace
           {/* Historical Financials Table */}
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-sm font-semibold text-white">
                   {meta.name} ({meta.symbol}) 历年核心财务与自由现金流摘要
                 </h3>
@@ -189,21 +218,44 @@ export default function ValuationWorkspace({ initialSymbol }: ValuationWorkspace
                   单位: 亿{meta.currency === "HKD" ? "港元" : "元人民币"} · 历史FCFF复合增速:{" "}
                   {(meta.historical_fcff_cagr * 100).toFixed(1)}%
                 </span>
-                {meta.is_estimated_baseline && (
+                {meta.is_estimated_baseline ? (
                   <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-2 py-0.5 text-[11px] text-amber-300">
                     <Info className="h-3 w-3" /> 基于实时市值与PE估算初值（可在下方手动微调精算）
                   </span>
-                )}
-              </div>
-              <div className="font-mono text-xs text-slate-400">
-                当前市价: <strong className="text-white">{formatMoney(meta.current_price)}</strong>{" "}
-                {meta.currency} · PE(TTM): {meta.pe_ttm || "--"} · 估值无风险利率锚:{" "}
-                <span className="text-indigo-300">{meta.macro_rf_pct}%</span>
-                {meta.rf_floor_applied && meta.raw_macro_rf_pct !== undefined && (
-                  <span className="ml-1 text-[11px] text-amber-300">
-                    (保底≥2%，实盘10Y国债 {meta.raw_macro_rf_pct}%)
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-2 py-0.5 text-[11px] text-emerald-300">
+                    <ShieldCheck className="h-3 w-3" />
+                    {meta.data_source || "AKShare 经审计年报"}
+                    {meta.synced_at ? ` · 校验于 ${meta.synced_at} (TTL ${meta.cache_ttl_hours || 24}h)` : ""}
                   </span>
                 )}
+                {meta.latest_interim_text && (
+                  <span className="rounded bg-indigo-500/15 px-2 py-0.5 text-[11px] text-indigo-300">
+                    {meta.latest_interim_text}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  onClick={() => loadFundamentals(meta.symbol, true)}
+                  disabled={syncingReport || loading}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-1 text-xs font-medium text-indigo-300 transition hover:bg-indigo-500/25 disabled:opacity-50"
+                  title="立即向巨潮/新浪/东财财报源拉取最新经审计及重述调整后的报表并刷新24h缓存"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${syncingReport ? "animate-spin" : ""}`} />
+                  {syncingReport ? "正在拉取审计财报..." : "同步最新审计财报"}
+                </button>
+                <div className="font-mono text-xs text-slate-400">
+                  当前市价: <strong className="text-white">{formatMoney(meta.current_price)}</strong>{" "}
+                  {meta.currency} · PE(TTM): {meta.pe_ttm || "--"} · 估值无风险利率锚:{" "}
+                  <span className="text-indigo-300">{meta.macro_rf_pct}%</span>
+                  {meta.rf_floor_applied && meta.raw_macro_rf_pct !== undefined && (
+                    <span className="ml-1 text-[11px] text-amber-300">
+                      (保底≥2%，实盘10Y国债 {meta.raw_macro_rf_pct}%)
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -243,6 +295,16 @@ export default function ValuationWorkspace({ initialSymbol }: ValuationWorkspace
                 </tbody>
               </table>
             </div>
+
+            {meta.cash_accrual_alert?.triggered && (
+              <div className="mt-3 flex items-start gap-2.5 rounded-lg border border-amber-500/40 bg-amber-950/25 px-3.5 py-2.5 text-xs text-amber-200">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                <div className="leading-relaxed">
+                  <span className="font-semibold text-amber-300">收现与审计净利背离预警：</span>
+                  {meta.cash_accrual_alert.message}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
@@ -257,6 +319,48 @@ export default function ValuationWorkspace({ initialSymbol }: ValuationWorkspace
                   重置宏观建议 WACC ({(meta.suggested_wacc * 100).toFixed(2)}%)
                 </button>
               </div>
+
+              {/* Three FCFF₀ Baseline Presets Switcher */}
+              {meta.fcff_presets && meta.fcff_presets.length > 0 && (
+                <div className="space-y-1.5 rounded-lg border border-slate-800/90 bg-slate-950/60 p-2.5">
+                  <div className="flex items-center justify-between text-[11px] text-slate-400">
+                    <span>FCFF₀ 基准口径一键切换</span>
+                    <span>点击即刻代入重算</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {meta.fcff_presets.map((preset) => {
+                      const active = Math.abs(inputs.base_fcff_yi - preset.value_yi) < 0.05;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          title={preset.desc}
+                          onClick={() => updateField("base_fcff_yi", preset.value_yi)}
+                          className={`flex flex-col items-start rounded-md border px-2 py-1.5 text-left transition ${
+                            active
+                              ? "border-indigo-500 bg-indigo-500/20 text-white"
+                              : "border-slate-800 bg-slate-900/80 text-slate-300 hover:border-slate-700 hover:text-white"
+                          }`}
+                        >
+                          <div className="flex w-full items-center justify-between gap-1">
+                            <span className="truncate text-[10px] text-slate-400">
+                              {preset.label}
+                            </span>
+                            {preset.recommended && (
+                              <span className="shrink-0 rounded bg-emerald-500/20 px-1 text-[9px] font-medium text-emerald-300">
+                                推荐
+                              </span>
+                            )}
+                          </div>
+                          <span className="mt-0.5 font-mono text-xs font-semibold tabular-nums">
+                            {formatMoney(preset.value_yi, 2)}亿
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* Numeric Baseline Inputs */}
               <div className="grid grid-cols-2 gap-3 text-xs">

@@ -19,7 +19,7 @@ from app.core.version import APP_VERSION
 from app.providers.macro_provider import macro_service
 from app.services.notification_service import notification_service
 from app.storage.sqlite_store import sqlite_store
-from app.valuation.dcf_engine import seed_curated_financials
+from app.valuation.dcf_engine import refresh_stale_watchlist_financials
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("finsystems")
@@ -36,15 +36,28 @@ def _refresh_watchlist_quotes_job() -> None:
         logger.debug("Scheduled quote refresh skipped: %s", exc)
 
 
+def _daily_watchlist_financials_ttl_job() -> None:
+    try:
+        items = sqlite_store.list_watchlist()
+        symbols = [it["symbol"] for it in items]
+        refresh_stale_watchlist_financials(symbols)
+    except Exception as exc:
+        logger.debug("Scheduled financial TTL check skipped: %s", exc)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     macro_service.ensure_seeded()
-    seed_curated_financials()
     init_cfg = sqlite_store.get_user_settings()
     bg_sec = max(5, min(int(init_cfg.get("polling", {}).get("background_refresh_interval_sec", 30)), 600))
 
     scheduler = AsyncIOScheduler()
     scheduler.add_job(_refresh_watchlist_quotes_job, IntervalTrigger(seconds=bg_sec), id="quote_refresh")
+    scheduler.add_job(
+        _daily_watchlist_financials_ttl_job,
+        IntervalTrigger(hours=12),
+        id="financials_daily_ttl_check",
+    )
     scheduler.start()
     _app.state.scheduler = scheduler
     logger.info("FinSystems backend initialized (DuckDB: %s)", settings.duckdb_path)

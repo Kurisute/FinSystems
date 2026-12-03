@@ -95,7 +95,7 @@ def test_end_to_end_api_routes() -> None:
         assert r_k_hk.status_code == 200
         assert len(r_k_hk.json()["bars"]) >= 30
 
-        # 3. Macro overview
+        # 3. Macro overview & release calendar (recent + upcoming)
         r_macro = client.get("/api/macro/overview")
         assert r_macro.status_code == 200
         macro_data = r_macro.json()
@@ -103,6 +103,10 @@ def test_end_to_end_api_routes() -> None:
         assert "CN_LPR_1Y" in macro_data["latest"]
         assert "CN_CPI_YOY" in macro_data["latest"]
         assert "CN_PPI_YOY" in macro_data["latest"]
+        cal = macro_data.get("calendar", [])
+        assert len(cal) >= 10
+        cal_statuses = {item["status"] for item in cal}
+        assert "released" in cal_statuses and "upcoming" in cal_statuses
 
         # 4. Valuation fundamentals & DCF calculation (including >=2.0% risk-free rate floor)
         r_fund_cn = client.get("/api/valuation/fundamentals/600519.SH")

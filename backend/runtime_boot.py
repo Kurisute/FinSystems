@@ -18,6 +18,7 @@ def _preload_frozen_dependencies() -> None:
     import argparse  # noqa: F401
     import asyncio  # noqa: F401
     import base64  # noqa: F401
+    import calendar  # noqa: F401
     import contextlib  # noqa: F401
     import copy  # noqa: F401
     import csv  # noqa: F401
