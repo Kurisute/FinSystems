@@ -101,7 +101,25 @@ async def calculate_dcf(req: DCFCalculateRequest) -> dict[str, Any]:
 
 
 @router.get("/snapshots")
-async def list_snapshots(symbol: str | None = Query(None), limit: int = Query(20, ge=1, le=100)) -> dict[str, Any]:
+async def list_snapshots(symbol: str | None = Query(None), limit: int = Query(50, ge=1, le=200)) -> dict[str, Any]:
     norm_sym = normalize_symbol(symbol).symbol if symbol else None
     items = await asyncio.to_thread(sqlite_store.list_valuation_snapshots, norm_sym, limit)
     return {"snapshots": items}
+
+
+@router.delete("/snapshots/{snap_id}")
+async def delete_snapshot_endpoint(snap_id: str) -> dict[str, Any]:
+    deleted = await asyncio.to_thread(sqlite_store.delete_valuation_snapshot, snap_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="指定的估值快照不存在或已被删除")
+    return {"deleted": True, "id": snap_id}
+
+
+@router.delete("/snapshots")
+async def clear_snapshots_endpoint(symbol: str | None = Query(None)) -> dict[str, Any]:
+    try:
+        norm_sym = normalize_symbol(symbol).symbol if symbol else None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    removed_count = await asyncio.to_thread(sqlite_store.clear_valuation_snapshots, norm_sym)
+    return {"deleted_count": removed_count, "symbol": norm_sym}

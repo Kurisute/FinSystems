@@ -131,6 +131,17 @@ def test_end_to_end_api_routes() -> None:
         )
         assert r_dcf.status_code == 200
         assert r_dcf.json()["valuation"]["intrinsic_value_per_share"] > 0
+        snap_id = r_dcf.json()["snapshot"]["id"]
+
+        r_snaps = client.get("/api/valuation/snapshots?symbol=00700.HK")
+        assert r_snaps.status_code == 200
+        assert any(s["id"] == snap_id for s in r_snaps.json()["snapshots"])
+
+        r_del_snap = client.delete(f"/api/valuation/snapshots/{snap_id}")
+        assert r_del_snap.status_code == 200
+        assert r_del_snap.json()["deleted"] is True
+        r_del_again = client.delete(f"/api/valuation/snapshots/{snap_id}")
+        assert r_del_again.status_code == 404
 
         # 5. Quantitative Backtest (Builtin SMA strategy on A-share)
         r_strats = client.get("/api/backtest/strategies")

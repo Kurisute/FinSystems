@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, BookmarkCheck, Calculator, CheckCircle2, Info, RefreshCw, Search, ShieldCheck } from "lucide-react";
+import { AlertTriangle, BookmarkCheck, Calculator, CheckCircle2, Info, RefreshCw, Search, ShieldCheck, Trash2 } from "lucide-react";
 import { apiFetch, DCFInputs, DCFResult, FinancialYear, formatMoney } from "@/lib/api";
 
 interface ValuationWorkspaceProps {
@@ -55,6 +55,7 @@ interface SnapshotRecord {
   name: string;
   created_at: string;
   notes: string;
+  params?: Partial<DCFInputs>;
   result: {
     intrinsic_value_per_share: number;
     margin_of_safety_price: number;
@@ -83,6 +84,8 @@ export default function ValuationWorkspace({ initialSymbol }: ValuationWorkspace
   });
   const [result, setResult] = useState<DCFResult | null>(null);
   const [notes, setNotes] = useState("");
+  const [syncToWatchlist, setSyncToWatchlist] = useState(true);
+  const [onlyCurrentSymbolSnaps, setOnlyCurrentSymbolSnaps] = useState(false);
   const [savedBanner, setSavedBanner] = useState(false);
   const [snapshots, setSnapshots] = useState<SnapshotRecord[]>([]);
   const [loading, setLoading] = useState(false);
@@ -95,7 +98,8 @@ export default function ValuationWorkspace({ initialSymbol }: ValuationWorkspace
       px: number,
       form: DCFInputs,
       saveSnapshot = false,
-      noteText = ""
+      noteText = "",
+      syncWl = true
     ) => {
       const res = await apiFetch<{ valuation: DCFResult }>("/api/valuation/dcf", {
         method: "POST",
@@ -105,7 +109,7 @@ export default function ValuationWorkspace({ initialSymbol }: ValuationWorkspace
           ...form,
           current_price: px,
           save_snapshot: saveSnapshot,
-          sync_to_watchlist: true,
+          sync_to_watchlist: syncWl,
           notes: noteText,
         }),
       });
@@ -121,7 +125,7 @@ export default function ValuationWorkspace({ initialSymbol }: ValuationWorkspace
   );
 
   const loadFundamentals = useCallback(
-    async (sym: string, forceRefresh = false) => {
+    async (sym: string, forceRefresh = false, overrideParams?: Partial<DCFInputs>, overrideNotes?: string) => {
       if (forceRefresh) setSyncingReport(true);
       else setLoading(true);
       try {
@@ -135,11 +139,32 @@ export default function ValuationWorkspace({ initialSymbol }: ValuationWorkspace
           ),
           apiFetch<{ snapshots: SnapshotRecord[] }>("/api/valuation/snapshots"),
         ]);
+        const mergedInputs: DCFInputs = overrideParams
+          ? {
+              base_fcff_yi: overrideParams.base_fcff_yi ?? fund.defaults.base_fcff_yi,
+              shares_outstanding_yi:
+                overrideParams.shares_outstanding_yi ?? fund.defaults.shares_outstanding_yi,
+              cash_and_equiv_yi:
+                overrideParams.cash_and_equiv_yi ?? fund.defaults.cash_and_equiv_yi,
+              total_debt_yi: overrideParams.total_debt_yi ?? fund.defaults.total_debt_yi,
+              minority_interest_yi:
+                overrideParams.minority_interest_yi ?? fund.defaults.minority_interest_yi,
+              stage1_years: overrideParams.stage1_years ?? fund.defaults.stage1_years,
+              growth_stage1: overrideParams.growth_stage1 ?? fund.defaults.growth_stage1,
+              stage2_years: overrideParams.stage2_years ?? fund.defaults.stage2_years,
+              growth_stage2: overrideParams.growth_stage2 ?? fund.defaults.growth_stage2,
+              terminal_growth: overrideParams.terminal_growth ?? fund.defaults.terminal_growth,
+              wacc: overrideParams.wacc ?? fund.defaults.wacc,
+              margin_of_safety: overrideParams.margin_of_safety ?? fund.defaults.margin_of_safety,
+            }
+          : fund.defaults;
+
         setMeta(fund);
         setSymbolInput(fund.symbol);
-        setInputs(fund.defaults);
+        setInputs(mergedInputs);
+        if (overrideNotes !== undefined) setNotes(overrideNotes);
         setSnapshots(snapRes.snapshots);
-        await runCalculation(fund.symbol, fund.name, fund.current_price, fund.defaults, false);
+        await runCalculation(fund.symbol, fund.name, fund.current_price, mergedInputs, false);
       } catch (err) {
         alert(err instanceof Error ? err.message : "加载基本面数据失败");
       } finally {
@@ -149,6 +174,59 @@ export default function ValuationWorkspace({ initialSymbol }: ValuationWorkspace
     },
     [runCalculation]
   );
+
+  const handleDeleteSnapshot = async (e: React.MouseEvent, snapId: string) => {
+    e.stopPropagation();
+    try {
+      await apiFetch(`/api/valuation/snapshots/${encodeURIComponent(snapId)}`, {
+        method: "DELETE",
+      });
+      setSnapshots((prev) => prev.filter((item) => item.id !== snapId));
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "删除快照失败");
+    }
+  };
+
+  const handleClearSnapshots = async () => {
+    const targetSym = onlyCurrentSymbolSnaps && meta ? meta.symbol : undefined;
+    const label = targetSym ? `${meta?.name} (${targetSym}) 的全部` : "全部股票的";
+    if (!window.confirm(`确定要删除${label}已归档估值快照吗？此操作不可撤销。`)) {
+      return;
+    }
+    try {
+      const qs = targetSym ? `?symbol=${encodeURIComponent(targetSym)}` : "";
+      await apiFetch(`/api/valuation/snapshots${qs}`, { method: "DELETE" });
+      setSnapshots((prev) =>
+        targetSym ? prev.filter((item) => item.symbol !== targetSym) : []
+      );
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "清空快照失败");
+    }
+  };
+
+  const handleRestoreSnapshot = async (snap: SnapshotRecord) => {
+    if (meta && snap.symbol === meta.symbol && snap.params) {
+      const restored: DCFInputs = {
+        base_fcff_yi: snap.params.base_fcff_yi ?? inputs.base_fcff_yi,
+        shares_outstanding_yi: snap.params.shares_outstanding_yi ?? inputs.shares_outstanding_yi,
+        cash_and_equiv_yi: snap.params.cash_and_equiv_yi ?? inputs.cash_and_equiv_yi,
+        total_debt_yi: snap.params.total_debt_yi ?? inputs.total_debt_yi,
+        minority_interest_yi: snap.params.minority_interest_yi ?? inputs.minority_interest_yi,
+        stage1_years: snap.params.stage1_years ?? inputs.stage1_years,
+        growth_stage1: snap.params.growth_stage1 ?? inputs.growth_stage1,
+        stage2_years: snap.params.stage2_years ?? inputs.stage2_years,
+        growth_stage2: snap.params.growth_stage2 ?? inputs.growth_stage2,
+        terminal_growth: snap.params.terminal_growth ?? inputs.terminal_growth,
+        wacc: snap.params.wacc ?? inputs.wacc,
+        margin_of_safety: snap.params.margin_of_safety ?? inputs.margin_of_safety,
+      };
+      setInputs(restored);
+      setNotes(snap.notes || "");
+      await runCalculation(meta.symbol, meta.name, meta.current_price, restored, false);
+    } else {
+      await loadFundamentals(snap.symbol, false, snap.params, snap.notes || "");
+    }
+  };
 
   useEffect(() => {
     loadFundamentals(initialSymbol || "600519.SH");
@@ -453,19 +531,40 @@ export default function ValuationWorkspace({ initialSymbol }: ValuationWorkspace
                   placeholder="投资逻辑备注（如：保守假设未来5年增速10%，75折击球区）"
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-200"
                 />
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={syncToWatchlist}
+                    onChange={(e) => setSyncToWatchlist(e.target.checked)}
+                    className="rounded border-slate-700 bg-slate-900 text-emerald-500"
+                  />
+                  同步覆盖看盘自选池与 K 线图的“安全边际买点”
+                </label>
                 <button
                   onClick={() =>
-                    runCalculation(meta.symbol, meta.name, meta.current_price, inputs, true, notes)
+                    runCalculation(
+                      meta.symbol,
+                      meta.name,
+                      meta.current_price,
+                      inputs,
+                      true,
+                      notes,
+                      syncToWatchlist
+                    )
                   }
                   className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500"
                 >
                   <BookmarkCheck className="h-4 w-4" />
-                  保存估值快照并同步“安全边际买点”至看盘自选池
+                  {syncToWatchlist
+                    ? "保存估值快照并同步买点至看盘自选池"
+                    : "仅归档保存估值快照（不覆盖看板买点）"}
                 </button>
                 {savedBanner && (
                   <div className="flex items-center gap-1.5 text-xs text-emerald-400">
                     <CheckCircle2 className="h-3.5 w-3.5" />
-                    已保存快照并同步更新看盘 K 线理想买点线！
+                    {syncToWatchlist
+                      ? "已归档快照并同步更新看盘 K 线理想买点线！"
+                      : "已归档保存估值快照！"}
                   </div>
                 )}
               </div>
@@ -617,35 +716,76 @@ export default function ValuationWorkspace({ initialSymbol }: ValuationWorkspace
           {/* Saved Valuation Snapshots */}
           {snapshots.length > 0 && (
             <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-              <h3 className="mb-2.5 text-xs font-semibold text-slate-200">
-                已归档价值估算记录（点击可回看标的）
-              </h3>
-              <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
-                {snapshots.slice(0, 6).map((s) => (
-                  <div
-                    key={s.id}
-                    onClick={() => loadFundamentals(s.symbol)}
-                    className="cursor-pointer rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-xs hover:border-indigo-500/50"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-white">
-                        {s.name} ({s.symbol})
-                      </span>
-                      <span className="font-mono text-[10px] text-slate-500">
-                        {s.created_at.slice(0, 16).replace("T", " ")}
-                      </span>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-3">
+                  <h3 className="text-xs font-semibold text-slate-200">
+                    已归档价值估算记录（点击卡片可还原当时的假设参数）
+                  </h3>
+                  <label className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-400">
+                    <input
+                      type="checkbox"
+                      checked={onlyCurrentSymbolSnaps}
+                      onChange={(e) => setOnlyCurrentSymbolSnaps(e.target.checked)}
+                      className="rounded border-slate-700 bg-slate-900 text-indigo-500"
+                    />
+                    仅看当前标的 ({meta.symbol})
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleClearSnapshots}
+                  className="inline-flex items-center gap-1 rounded-lg border border-red-500/30 bg-red-950/20 px-2.5 py-1 text-[11px] text-red-300 transition hover:bg-red-950/40"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  {onlyCurrentSymbolSnaps ? "清空当前标的快照" : "清空全部快照"}
+                </button>
+              </div>
+
+              <div className="grid max-h-80 grid-cols-1 gap-2.5 overflow-y-auto pr-1 md:grid-cols-3">
+                {snapshots
+                  .filter((s) => (onlyCurrentSymbolSnaps ? s.symbol === meta.symbol : true))
+                  .map((s) => (
+                    <div
+                      key={s.id}
+                      onClick={() => handleRestoreSnapshot(s)}
+                      className="group relative cursor-pointer rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-xs transition hover:border-indigo-500/50"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-semibold text-white">
+                          {s.name} ({s.symbol})
+                        </span>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <span className="font-mono text-[10px] text-slate-500">
+                            {s.created_at.slice(0, 16).replace("T", " ")}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => handleDeleteSnapshot(e, s.id)}
+                            className="rounded p-1 text-slate-500 transition hover:bg-red-500/15 hover:text-red-400"
+                            title="删除此条估值快照"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="mt-1.5 flex items-center justify-between font-mono">
+                        <span className="text-indigo-300">
+                          内在价值: {formatMoney(s.result.intrinsic_value_per_share)}
+                        </span>
+                        <span className="text-emerald-300">
+                          买点: {formatMoney(s.result.margin_of_safety_price)}
+                        </span>
+                      </div>
+                      {s.params?.base_fcff_yi !== undefined && (
+                        <div className="mt-1 font-mono text-[10px] text-slate-500">
+                          FCFF₀:{s.params.base_fcff_yi}亿 · g₁:
+                          {((s.params.growth_stage1 ?? 0) * 100).toFixed(1)}% · WACC:
+                          {((s.params.wacc ?? 0) * 100).toFixed(2)}%
+                        </div>
+                      )}
+                      {s.notes && <p className="mt-1 truncate text-slate-400">{s.notes}</p>}
                     </div>
-                    <div className="mt-1.5 flex items-center justify-between font-mono">
-                      <span className="text-indigo-300">
-                        内在价值: {formatMoney(s.result.intrinsic_value_per_share)}
-                      </span>
-                      <span className="text-emerald-300">
-                        买点: {formatMoney(s.result.margin_of_safety_price)}
-                      </span>
-                    </div>
-                    {s.notes && <p className="mt-1 truncate text-slate-400">{s.notes}</p>}
-                  </div>
-                ))}
+                  ))}
               </div>
             </div>
           )}

@@ -563,6 +563,19 @@ class SQLiteStore:
                 out.append(d)
             return out
 
+    def delete_valuation_snapshot(self, snap_id: str) -> bool:
+        with self._lock, self._connect() as conn:
+            cur = conn.execute("DELETE FROM valuation_snapshots WHERE id = ?", (snap_id,))
+            return cur.rowcount > 0
+
+    def clear_valuation_snapshots(self, symbol: str | None = None) -> int:
+        with self._lock, self._connect() as conn:
+            if symbol:
+                cur = conn.execute("DELETE FROM valuation_snapshots WHERE symbol = ?", (symbol,))
+            else:
+                cur = conn.execute("DELETE FROM valuation_snapshots")
+            return cur.rowcount
+
     # --- User Settings & Alert History ---
     def get_user_settings(self) -> dict[str, Any]:
         with self._lock:
