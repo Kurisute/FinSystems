@@ -108,13 +108,15 @@ class CorporateFundamentals:
         latest_fcff_cash = float(latest.fcff)
 
         if latest_ni > 0:
-            conservative_fcff = (
-                round(latest_ni - latest_capex, 2)
-                if latest_capex < latest_ni * 0.65
-                else round(latest_ni * 0.80, 2)
-            )
+            if latest_capex < latest_ni * 0.65:
+                conservative_fcff = round(latest_ni - latest_capex, 2)
+                cons_formula = f"净利 {latest_ni:.1f} - CapEx {latest_capex:.1f}"
+            else:
+                conservative_fcff = round(latest_ni * 0.80, 2)
+                cons_formula = f"净利 {latest_ni:.1f} × 80% (高资本开支保护)"
         else:
             conservative_fcff = max(0.0, round(latest_fcff_cash, 2))
+            cons_formula = f"现金流兜底 max(0, {latest_fcff_cash:.1f})"
 
         recent_3 = self.reports[-3:]
         norm_samples: list[float] = []
@@ -184,11 +186,23 @@ class CorporateFundamentals:
                 "message": "".join(parts_msg),
             }
 
+        cycle_formula = (
+            f"近{len(recent_3)}年均值与TTM({diag.ttm_period or '滚动'})折中"
+            if isinstance(ttm_ni, (int, float)) and ttm_ni > 0
+            else f"近{len(recent_3)}年经校准现金流均值"
+        )
+        cash_formula = (
+            f"OCF {latest_ocf:.1f} - CapEx {latest_capex:.1f}"
+            if latest_fcff_cash > 0
+            else f"近年正现金流均值 ({len(positive_fcffs)}期)"
+        )
+
         presets = [
             {
                 "id": "earnings_conservative",
                 "label": "盈利保守口径",
                 "value_yi": conservative_fcff,
+                "formula": cons_formula,
                 "desc": "按【经审计归母净利 - CapEx】校准，剔除预收负债/票据一次性流入",
                 "recommended": high_cash_distortion,
             },
@@ -196,6 +210,7 @@ class CorporateFundamentals:
                 "id": "cycle_smoothed",
                 "label": cycle_label,
                 "value_yi": cycle_smoothed_fcff,
+                "formula": cycle_formula,
                 "desc": "结合近3年经校准现金流与最新季报 TTM 平滑跨年调表波动",
                 "recommended": low_cash_distortion,
             },
@@ -203,6 +218,7 @@ class CorporateFundamentals:
                 "id": "cash_direct",
                 "label": "当期收现口径 (OCF-CapEx)",
                 "value_yi": direct_cash_fcff,
+                "formula": cash_formula,
                 "desc": "直接使用最新年报现金流量表净额减去资本开支原值",
                 "recommended": not (high_cash_distortion or low_cash_distortion),
             },

@@ -178,6 +178,7 @@ class ValuationApplicationService:
             "macro_rf_pct": rf_anchor.effective_rf_pct,
             "raw_macro_rf_pct": rf_anchor.raw_rf_pct,
             "rf_floor_applied": rf_anchor.floor_applied,
+            "equity_risk_premium_pct": round(rf_anchor.equity_risk_premium * 100.0, 2),
             "suggested_wacc": rf_anchor.suggested_wacc,
             "historical_fcff_cagr": hist_cagr,
             "financials": [r.to_dict() for r in reports],

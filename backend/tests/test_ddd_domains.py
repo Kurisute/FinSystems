@@ -107,6 +107,39 @@ def test_shared_kernel_and_pure_domain_policies() -> None:
     assert default_fcff == 235.0
     rec_preset = next(p for p in presets if p["recommended"])
     assert rec_preset["id"] == "earnings_conservative"
+    assert "formula" in rec_preset and "255.0" in rec_preset["formula"]
+
+    # 4. White-box DCF audit fields, custom explicit stage durations & clamping transparency
+    from app.domains.valuation.calculator import DCFValuationCalculator
+    from app.domains.valuation.entities import DCFAssumptions
+
+    dcf_res = DCFValuationCalculator.evaluate(
+        DCFAssumptions(
+            base_fcff_yi=800.0,
+            shares_outstanding_yi=12.5,
+            cash_and_equiv_yi=1900.0,
+            total_debt_yi=100.0,
+            minority_interest_yi=170.0,
+            stage1_years=6,
+            growth_stage1=0.10,
+            stage2_years=4,
+            growth_stage2=0.04,
+            terminal_growth=0.03,
+            wacc=0.032,  # <= g_term + 0.5% -> triggers effective_wacc=0.035 clamp
+            margin_of_safety=0.25,
+            current_price=1500.0,
+        )
+    )
+    assert dcf_res["explicit_years"] == 10
+    assert len(dcf_res["projected_cash_flows"]) == 10
+    assert dcf_res["projected_cash_flows"][5]["fade_step"] is None  # Y6 is still stage 1
+    assert dcf_res["projected_cash_flows"][6]["fade_step"] == "1/4"  # Y7 starts linear fade
+    assert dcf_res["wacc_clamped"] is True
+    assert dcf_res["effective_wacc"] == 0.035
+    assert dcf_res["terminal_value_yi"] > dcf_res["pv_terminal_yi"]
+    assert dcf_res["implied_exit_multiple"] > 0
+    assert dcf_res["parameter_impacts"]["fcff_plus_10pct_iv_delta"] > 0
+    assert dcf_res["parameter_impacts"]["wacc_plus_50bp_iv_delta"] < 0
 
 
 def test_quant_domain_t1_vs_t0_settlement_isolation() -> None:

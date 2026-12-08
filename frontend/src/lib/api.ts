@@ -175,7 +175,35 @@ export interface DCFInputs {
   margin_of_safety: number;
 }
 
+export interface ProjectedCashFlowYear {
+  year_index: number;
+  stage: string;
+  fade_step?: string | null;
+  growth_rate: number;
+  fcff_yi: number;
+  discount_factor: number;
+  pv_yi: number;
+  ev_weight_pct?: number;
+}
+
+export interface DCFParameterImpacts {
+  fcff_plus_10pct_iv_delta: number;
+  g1_plus_1pct_iv_delta: number;
+  g2_plus_1pct_iv_delta: number;
+  wacc_plus_50bp_iv_delta: number;
+  g_term_plus_50bp_iv_delta: number;
+}
+
 export interface DCFResult {
+  effective_wacc?: number;
+  wacc_clamped?: boolean;
+  explicit_years?: number;
+  final_explicit_fcff_yi?: number;
+  fcff_expansion_multiple?: number;
+  terminal_fcf_yi?: number;
+  terminal_value_yi?: number;
+  terminal_discount_factor?: number;
+  implied_exit_multiple?: number;
   enterprise_value_yi: number;
   pv_explicit_yi: number;
   pv_terminal_yi: number;
@@ -189,14 +217,8 @@ export interface DCFResult {
   implied_reverse_dcf_growth: number | null;
   verdict: string;
   verdict_label: string;
-  projected_cash_flows: Array<{
-    year_index: number;
-    stage: string;
-    growth_rate: number;
-    fcff_yi: number;
-    discount_factor: number;
-    pv_yi: number;
-  }>;
+  parameter_impacts?: DCFParameterImpacts;
+  projected_cash_flows: ProjectedCashFlowYear[];
   sensitivity: {
     wacc_axis: number[];
     terminal_growth_axis: number[];

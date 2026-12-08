@@ -25,21 +25,26 @@ class DCFValuationCalculator:
     ) -> dict[str, Any]:
         if shares_yi <= 0:
             raise ValueError("总股本必须大于 0")
-        effective_wacc = max(wacc, g_term + 0.005)
+        min_wacc = g_term + 0.005
+        wacc_clamped = wacc < min_wacc - 1e-9
+        effective_wacc = max(wacc, min_wacc)
 
         projected: list[dict[str, Any]] = []
         fcf = base_fcff_yi
         pv_explicit = 0.0
-        total_years = stage1_years + stage2_years
+        total_years = max(1, stage1_years + stage2_years)
 
         for yr in range(1, total_years + 1):
             if yr <= stage1_years:
                 g_yr = g1
                 stage_label = "高速增长期"
+                fade_step: str | None = None
             else:
-                step = (yr - stage1_years) / max(1, stage2_years)
+                step_idx = yr - stage1_years
+                step = step_idx / max(1, stage2_years)
                 g_yr = g1 + (g2 - g1) * step
                 stage_label = "过渡成熟期"
+                fade_step = f"{step_idx}/{stage2_years}"
 
             fcf = fcf * (1.0 + g_yr)
             df = (1.0 + effective_wacc) ** yr
@@ -49,6 +54,7 @@ class DCFValuationCalculator:
                 {
                     "year_index": yr,
                     "stage": stage_label,
+                    "fade_step": fade_step,
                     "growth_rate": round(g_yr, 4),
                     "fcff_yi": round(fcf, 2),
                     "discount_factor": round(1.0 / df, 4),
@@ -58,14 +64,29 @@ class DCFValuationCalculator:
 
         terminal_fcf = fcf * (1.0 + g_term)
         terminal_value = terminal_fcf / (effective_wacc - g_term)
-        pv_terminal = terminal_value / ((1.0 + effective_wacc) ** total_years)
+        terminal_df = 1.0 / ((1.0 + effective_wacc) ** total_years)
+        pv_terminal = terminal_value * terminal_df
 
         enterprise_value_yi = pv_explicit + pv_terminal
+        for row in projected:
+            row["ev_weight_pct"] = round(
+                (row["pv_yi"] / enterprise_value_yi * 100.0) if enterprise_value_yi > 0 else 0.0, 2
+            )
+
         net_cash_yi = cash_yi - debt_yi - mi_yi
         equity_value_yi = enterprise_value_yi + net_cash_yi
         iv_per_share = equity_value_yi / shares_yi
 
         return {
+            "effective_wacc": round(effective_wacc, 4),
+            "wacc_clamped": wacc_clamped,
+            "explicit_years": total_years,
+            "final_explicit_fcff_yi": round(fcf, 2),
+            "fcff_expansion_multiple": round(fcf / base_fcff_yi, 2) if abs(base_fcff_yi) > 1e-6 else 0.0,
+            "terminal_fcf_yi": round(terminal_fcf, 2),
+            "terminal_value_yi": round(terminal_value, 2),
+            "terminal_discount_factor": round(terminal_df, 4),
+            "implied_exit_multiple": round(terminal_value / fcf, 2) if abs(fcf) > 1e-6 else 0.0,
             "enterprise_value_yi": round(enterprise_value_yi, 2),
             "pv_explicit_yi": round(pv_explicit, 2),
             "pv_terminal_yi": round(pv_terminal, 2),
@@ -172,6 +193,32 @@ class DCFValuationCalculator:
                 row_vals.append(sub["intrinsic_value_per_share"])
             matrix.append(row_vals)
 
+        def _delta_iv(**overrides: Any) -> float:
+            kw: dict[str, Any] = {
+                "base_fcff_yi": assumptions.base_fcff_yi,
+                "shares_yi": assumptions.shares_outstanding_yi,
+                "cash_yi": assumptions.cash_and_equiv_yi,
+                "debt_yi": assumptions.total_debt_yi,
+                "mi_yi": assumptions.minority_interest_yi,
+                "stage1_years": assumptions.stage1_years,
+                "g1": assumptions.growth_stage1,
+                "stage2_years": assumptions.stage2_years,
+                "g2": assumptions.growth_stage2,
+                "g_term": assumptions.terminal_growth,
+                "wacc": assumptions.wacc,
+            }
+            kw.update(overrides)
+            bumped = cls.compute_core_dcf(**kw)["intrinsic_value_per_share"]
+            return round(float(bumped) - float(iv), 2)
+
+        parameter_impacts = {
+            "fcff_plus_10pct_iv_delta": _delta_iv(base_fcff_yi=assumptions.base_fcff_yi * 1.10),
+            "g1_plus_1pct_iv_delta": _delta_iv(g1=assumptions.growth_stage1 + 0.01),
+            "g2_plus_1pct_iv_delta": _delta_iv(g2=assumptions.growth_stage2 + 0.01),
+            "wacc_plus_50bp_iv_delta": _delta_iv(wacc=assumptions.wacc + 0.005),
+            "g_term_plus_50bp_iv_delta": _delta_iv(g_term=assumptions.terminal_growth + 0.005),
+        }
+
         return {
             **core,
             "margin_of_safety_price": mos_price,
@@ -180,6 +227,7 @@ class DCFValuationCalculator:
             "implied_reverse_dcf_growth": cls.solve_reverse_dcf(assumptions),
             "verdict": verdict,
             "verdict_label": verdict_label,
+            "parameter_impacts": parameter_impacts,
             "sensitivity": {
                 "wacc_axis": wacc_axis,
                 "terminal_growth_axis": g_axis,
