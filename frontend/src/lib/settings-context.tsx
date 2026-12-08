@@ -9,6 +9,7 @@ import {
   ProviderCatalogItem,
   ThemeMode,
   UserSettings,
+  WatchlistGroup,
   WatchlistItem,
 } from "@/lib/api";
 
@@ -63,6 +64,7 @@ interface SettingsContextValue {
   pollIntervalSec: number;
   wsConnected: boolean;
   watchlist: WatchlistItem[];
+  watchlistGroups: WatchlistGroup[];
   indices: IndexQuote[];
   alerts: AlertRecord[];
   unreadAlertCount: number;
@@ -124,6 +126,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const [wsConnected, setWsConnected] = useState<boolean>(false);
 
   const [watchlist, setWatchlist] = useState<WatchlistItem[]>([]);
+  const [watchlistGroups, setWatchlistGroups] = useState<WatchlistGroup[]>([]);
   const [indices, setIndices] = useState<IndexQuote[]>([]);
 
   const [alerts, setAlerts] = useState<AlertRecord[]>([]);
@@ -217,11 +220,14 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
 
   const refreshWatchlist = useCallback(async () => {
     try {
-      const data = await apiFetch<{ items: WatchlistItem[]; indices: IndexQuote[] }>(
-        "/api/market/watchlist"
-      );
+      const data = await apiFetch<{
+        items: WatchlistItem[];
+        indices: IndexQuote[];
+        groups?: WatchlistGroup[];
+      }>("/api/market/watchlist");
       setWatchlist(data.items || []);
       setIndices(data.indices || []);
+      if (data.groups) setWatchlistGroups(data.groups);
     } catch (err) {
       console.error("Failed to fetch watchlist:", err);
     }
@@ -318,6 +324,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
             if (msg.type === "snapshot") {
               setWatchlist(msg.items || []);
               setIndices(msg.indices || []);
+              if (Array.isArray(msg.groups)) setWatchlistGroups(msg.groups);
               if (msg.active_provider) setActiveProvider(msg.active_provider);
               if (typeof msg.poll_interval_sec === "number") {
                 setPollIntervalSec(msg.poll_interval_sec);
@@ -329,6 +336,28 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
               handleIncomingAlerts(msg.alerts, Boolean(msg.is_test));
             } else if (msg.type === "settings_updated" && msg.settings) {
               setSettings(msg.settings);
+            } else if (msg.type === "valuation_anchor_changed" && msg.symbol) {
+              setWatchlist((prev) =>
+                prev.map((item) => {
+                  if (item.symbol !== msg.symbol) return item;
+                  const px = Number(item.quote?.price || 0);
+                  const iv: number | null =
+                    typeof msg.intrinsic_value === "number" ? msg.intrinsic_value : null;
+                  const buyPx: number | null =
+                    typeof msg.target_buy_price === "number" ? msg.target_buy_price : null;
+                  return {
+                    ...item,
+                    active_valuation_id: msg.active_snapshot_id ?? null,
+                    intrinsic_value: iv,
+                    target_buy_price: buyPx,
+                    below_target_buy: Boolean(px > 0 && buyPx !== null && px <= buyPx),
+                    upside_to_iv_pct:
+                      px > 0 && iv !== null
+                        ? Number((((iv - px) / px) * 100).toFixed(2))
+                        : null,
+                  };
+                })
+              );
             }
           } catch {
             // ignore malformed frame
@@ -408,6 +437,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         pollIntervalSec,
         wsConnected,
         watchlist,
+        watchlistGroups,
         indices,
         alerts,
         unreadAlertCount,

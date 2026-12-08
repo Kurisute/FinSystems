@@ -11,15 +11,16 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.backtest import router as backtest_router
 from app.api.macro import router as macro_router
-from app.api.market import build_enriched_watchlist, router as market_router, websocket_quotes_endpoint
+from app.api.market import router as market_router, websocket_quotes_endpoint
 from app.api.settings import is_cn_hk_trading_hours, router as settings_router
 from app.api.valuation import router as valuation_router
+from app.application.terminal_service import terminal_service
+from app.application.valuation_service import valuation_service
 from app.core.config import settings
 from app.core.version import APP_VERSION
+from app.infrastructure.repositories.workspace_repo import preferences_repo, watchlist_repo
 from app.providers.macro_provider import macro_service
 from app.services.notification_service import notification_service
-from app.storage.sqlite_store import sqlite_store
-from app.valuation.dcf_engine import refresh_stale_watchlist_financials
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("finsystems")
@@ -27,10 +28,10 @@ logger = logging.getLogger("finsystems")
 
 def _refresh_watchlist_quotes_job() -> None:
     try:
-        user_cfg = sqlite_store.get_user_settings()
+        user_cfg = preferences_repo.get_settings()
         if user_cfg.get("polling", {}).get("only_trading_hours") and not is_cn_hk_trading_hours():
             return
-        enriched = build_enriched_watchlist()
+        enriched = terminal_service.build_enriched_watchlist()
         notification_service.evaluate_watchlist_alerts(enriched)
     except Exception as exc:
         logger.debug("Scheduled quote refresh skipped: %s", exc)
@@ -38,9 +39,9 @@ def _refresh_watchlist_quotes_job() -> None:
 
 def _daily_watchlist_financials_ttl_job() -> None:
     try:
-        items = sqlite_store.list_watchlist()
-        symbols = [it["symbol"] for it in items]
-        refresh_stale_watchlist_financials(symbols)
+        entries = watchlist_repo.list_entries()
+        symbols = [e.symbol for e in entries]
+        valuation_service.refresh_stale_watchlist_financials(symbols)
     except Exception as exc:
         logger.debug("Scheduled financial TTL check skipped: %s", exc)
 
@@ -48,7 +49,7 @@ def _daily_watchlist_financials_ttl_job() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     macro_service.ensure_seeded()
-    init_cfg = sqlite_store.get_user_settings()
+    init_cfg = preferences_repo.get_settings()
     bg_sec = max(5, min(int(init_cfg.get("polling", {}).get("background_refresh_interval_sec", 30)), 600))
 
     scheduler = AsyncIOScheduler()
@@ -60,7 +61,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     )
     scheduler.start()
     _app.state.scheduler = scheduler
-    logger.info("FinSystems backend initialized (DuckDB: %s)", settings.duckdb_path)
+    logger.info("FinSystems DDD backend initialized (DuckDB: %s)", settings.duckdb_path)
     try:
         yield
     finally:

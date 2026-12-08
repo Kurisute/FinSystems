@@ -22,6 +22,7 @@ def _preload_frozen_dependencies() -> None:
     import contextlib  # noqa: F401
     import copy  # noqa: F401
     import csv  # noqa: F401
+    import dataclasses  # noqa: F401
     import datetime  # noqa: F401
     import decimal  # noqa: F401
     import hashlib  # noqa: F401

@@ -1,16 +1,16 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from apscheduler.triggers.interval import IntervalTrigger
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
+from app.infrastructure.repositories.workspace_repo import alert_repo, preferences_repo
 from app.providers.market_provider import PROVIDER_CATALOG, market_provider
 from app.services.notification_service import notification_service
-from app.storage.sqlite_store import sqlite_store
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -145,8 +145,8 @@ class MarkReadRequest(BaseModel):
 @router.get("")
 async def get_settings() -> dict[str, Any]:
     cfg, unread = await asyncio.gather(
-        asyncio.to_thread(sqlite_store.get_user_settings),
-        asyncio.to_thread(sqlite_store.count_unread_alerts),
+        asyncio.to_thread(preferences_repo.get_settings),
+        asyncio.to_thread(alert_repo.count_unread),
     )
     return {
         "settings": cfg,
@@ -160,7 +160,7 @@ async def get_settings() -> dict[str, Any]:
 @router.put("")
 async def update_settings(payload: dict[str, Any], request: Request) -> dict[str, Any]:
     clean_patch = sanitize_settings_patch(payload)
-    updated = await asyncio.to_thread(sqlite_store.update_user_settings, clean_patch)
+    updated = await asyncio.to_thread(preferences_repo.update_settings, clean_patch)
 
     bg_sec = int(updated.get("polling", {}).get("background_refresh_interval_sec", 30))
     _reschedule_bg_job_if_needed(request, bg_sec)
@@ -175,7 +175,7 @@ async def update_settings(payload: dict[str, Any], request: Request) -> dict[str
 
 @router.post("/reset")
 async def reset_settings(request: Request) -> dict[str, Any]:
-    fresh = await asyncio.to_thread(sqlite_store.reset_user_settings)
+    fresh = await asyncio.to_thread(preferences_repo.reset_settings)
     bg_sec = int(fresh.get("polling", {}).get("background_refresh_interval_sec", 30))
     _reschedule_bg_job_if_needed(request, bg_sec)
     notification_service.broadcast_event({"type": "settings_updated", "settings": fresh})
@@ -201,8 +201,7 @@ async def trigger_test_notification(req: TestNotificationRequest) -> dict[str, A
     override = None
     if req.notifications:
         override = sanitize_settings_patch({"notifications": req.notifications}).get("notifications")
-    res = await asyncio.to_thread(notification_service.send_test_notification, override)
-    return res
+    return await asyncio.to_thread(notification_service.send_test_notification, override)
 
 
 @router.get("/alerts")
@@ -211,20 +210,20 @@ async def get_alert_history(
     unread_only: bool = Query(False),
 ) -> dict[str, Any]:
     alerts, unread = await asyncio.gather(
-        asyncio.to_thread(sqlite_store.list_alert_history, limit, unread_only),
-        asyncio.to_thread(sqlite_store.count_unread_alerts),
+        asyncio.to_thread(alert_repo.list_alerts, limit, unread_only),
+        asyncio.to_thread(alert_repo.count_unread),
     )
-    return {"alerts": alerts, "unread_count": unread}
+    return {"alerts": [a.to_dict() for a in alerts], "unread_count": unread}
 
 
 @router.post("/alerts/read")
 async def mark_alerts_as_read(req: MarkReadRequest) -> dict[str, Any]:
-    updated = await asyncio.to_thread(sqlite_store.mark_alerts_read, req.alert_id)
-    unread = await asyncio.to_thread(sqlite_store.count_unread_alerts)
+    updated = await asyncio.to_thread(alert_repo.mark_read, req.alert_id)
+    unread = await asyncio.to_thread(alert_repo.count_unread)
     return {"marked": updated, "unread_count": unread}
 
 
 @router.delete("/alerts")
 async def clear_alerts() -> dict[str, Any]:
-    deleted = await asyncio.to_thread(sqlite_store.clear_alert_history)
+    deleted = await asyncio.to_thread(alert_repo.clear_all)
     return {"cleared": deleted, "unread_count": 0}

@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, BookmarkCheck, Calculator, CheckCircle2, Info, RefreshCw, Search, ShieldCheck, Trash2 } from "lucide-react";
+import { AlertTriangle, BookmarkCheck, Calculator, CheckCircle2, Info, Pin, RefreshCw, Search, ShieldCheck, Trash2 } from "lucide-react";
 import { apiFetch, DCFInputs, DCFResult, FinancialYear, formatMoney } from "@/lib/api";
+import { useSettings } from "@/lib/settings-context";
 
 interface ValuationWorkspaceProps {
   initialSymbol: string;
@@ -55,6 +56,7 @@ interface SnapshotRecord {
   name: string;
   created_at: string;
   notes: string;
+  is_active_anchor?: boolean;
   params?: Partial<DCFInputs>;
   result: {
     intrinsic_value_per_share: number;
@@ -66,6 +68,7 @@ interface SnapshotRecord {
 }
 
 export default function ValuationWorkspace({ initialSymbol }: ValuationWorkspaceProps) {
+  const { refreshWatchlist } = useSettings();
   const [symbolInput, setSymbolInput] = useState(initialSymbol || "600519.SH");
   const [meta, setMeta] = useState<FundamentalsResponse | null>(null);
   const [inputs, setInputs] = useState<DCFInputs>({
@@ -117,11 +120,14 @@ export default function ValuationWorkspace({ initialSymbol }: ValuationWorkspace
       if (saveSnapshot) {
         setSavedBanner(true);
         setTimeout(() => setSavedBanner(false), 3500);
-        const snapRes = await apiFetch<{ snapshots: SnapshotRecord[] }>("/api/valuation/snapshots");
+        const [snapRes] = await Promise.all([
+          apiFetch<{ snapshots: SnapshotRecord[] }>("/api/valuation/snapshots"),
+          refreshWatchlist(),
+        ]);
         setSnapshots(snapRes.snapshots);
       }
     },
-    []
+    [refreshWatchlist]
   );
 
   const loadFundamentals = useCallback(
@@ -175,13 +181,33 @@ export default function ValuationWorkspace({ initialSymbol }: ValuationWorkspace
     [runCalculation]
   );
 
+  const handlePinAnchor = async (e: React.MouseEvent, snapId: string) => {
+    e.stopPropagation();
+    try {
+      await apiFetch(`/api/valuation/snapshots/${encodeURIComponent(snapId)}/anchor`, {
+        method: "PUT",
+      });
+      const [snapRes] = await Promise.all([
+        apiFetch<{ snapshots: SnapshotRecord[] }>("/api/valuation/snapshots"),
+        refreshWatchlist(),
+      ]);
+      setSnapshots(snapRes.snapshots);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "设置看板锚点失败");
+    }
+  };
+
   const handleDeleteSnapshot = async (e: React.MouseEvent, snapId: string) => {
     e.stopPropagation();
     try {
       await apiFetch(`/api/valuation/snapshots/${encodeURIComponent(snapId)}`, {
         method: "DELETE",
       });
-      setSnapshots((prev) => prev.filter((item) => item.id !== snapId));
+      const [snapRes] = await Promise.all([
+        apiFetch<{ snapshots: SnapshotRecord[] }>("/api/valuation/snapshots"),
+        refreshWatchlist(),
+      ]);
+      setSnapshots(snapRes.snapshots);
     } catch (err) {
       alert(err instanceof Error ? err.message : "删除快照失败");
     }
@@ -190,15 +216,17 @@ export default function ValuationWorkspace({ initialSymbol }: ValuationWorkspace
   const handleClearSnapshots = async () => {
     const targetSym = onlyCurrentSymbolSnaps && meta ? meta.symbol : undefined;
     const label = targetSym ? `${meta?.name} (${targetSym}) 的全部` : "全部股票的";
-    if (!window.confirm(`确定要删除${label}已归档估值快照吗？此操作不可撤销。`)) {
+    if (!window.confirm(`确定要删除${label}已归档估值快照吗？删除后对应 K 线与看板估值标识将立即清除。`)) {
       return;
     }
     try {
       const qs = targetSym ? `?symbol=${encodeURIComponent(targetSym)}` : "";
       await apiFetch(`/api/valuation/snapshots${qs}`, { method: "DELETE" });
-      setSnapshots((prev) =>
-        targetSym ? prev.filter((item) => item.symbol !== targetSym) : []
-      );
+      const [snapRes] = await Promise.all([
+        apiFetch<{ snapshots: SnapshotRecord[] }>("/api/valuation/snapshots"),
+        refreshWatchlist(),
+      ]);
+      setSnapshots(snapRes.snapshots);
     } catch (err) {
       alert(err instanceof Error ? err.message : "清空快照失败");
     }
@@ -538,7 +566,7 @@ export default function ValuationWorkspace({ initialSymbol }: ValuationWorkspace
                     onChange={(e) => setSyncToWatchlist(e.target.checked)}
                     className="rounded border-slate-700 bg-slate-900 text-emerald-500"
                   />
-                  同步覆盖看盘自选池与 K 线图的“安全边际买点”
+                  设为当前标的看板激活锚点（统一驱动 K 线内在价值线与自选买点标识）
                 </label>
                 <button
                   onClick={() =>
@@ -556,8 +584,8 @@ export default function ValuationWorkspace({ initialSymbol }: ValuationWorkspace
                 >
                   <BookmarkCheck className="h-4 w-4" />
                   {syncToWatchlist
-                    ? "保存估值快照并同步买点至看盘自选池"
-                    : "仅归档保存估值快照（不覆盖看板买点）"}
+                    ? "保存估值快照并设为看板锚点"
+                    : "仅归档保存估值快照（保持原锚点不变）"}
                 </button>
                 {savedBanner && (
                   <div className="flex items-center gap-1.5 text-xs text-emerald-400">
@@ -748,13 +776,38 @@ export default function ValuationWorkspace({ initialSymbol }: ValuationWorkspace
                     <div
                       key={s.id}
                       onClick={() => handleRestoreSnapshot(s)}
-                      className="group relative cursor-pointer rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-xs transition hover:border-indigo-500/50"
+                      className={`group relative cursor-pointer rounded-lg border p-3 text-xs transition ${
+                        s.is_active_anchor
+                          ? "border-emerald-500/50 bg-emerald-950/15 hover:border-emerald-400/70"
+                          : "border-slate-800 bg-slate-950/60 hover:border-indigo-500/50"
+                      }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="truncate font-semibold text-white">
-                          {s.name} ({s.symbol})
-                        </span>
-                        <div className="flex shrink-0 items-center gap-1.5">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate font-semibold text-white">
+                            {s.name} ({s.symbol})
+                          </span>
+                          {s.is_active_anchor && (
+                            <span
+                              className="inline-flex shrink-0 items-center gap-0.5 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300"
+                              title="当前驱动 K 线图与自选看板价值线的唯一激活估值锚点；删除后将自动递补该股票最新历史快照"
+                            >
+                              <Pin className="h-2.5 w-2.5" />
+                              当前看板锚点
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {!s.is_active_anchor && (
+                            <button
+                              type="button"
+                              onClick={(e) => handlePinAnchor(e, s.id)}
+                              className="rounded border border-slate-700/80 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-300 transition hover:border-emerald-500/50 hover:text-emerald-300"
+                              title="将此历史快照设为当前 K 线与看板激活锚点"
+                            >
+                              设为锚点
+                            </button>
+                          )}
                           <span className="font-mono text-[10px] text-slate-500">
                             {s.created_at.slice(0, 16).replace("T", " ")}
                           </span>
@@ -762,7 +815,11 @@ export default function ValuationWorkspace({ initialSymbol }: ValuationWorkspace
                             type="button"
                             onClick={(e) => handleDeleteSnapshot(e, s.id)}
                             className="rounded p-1 text-slate-500 transition hover:bg-red-500/15 hover:text-red-400"
-                            title="删除此条估值快照"
+                            title={
+                              s.is_active_anchor
+                                ? "删除此锚点快照（若该股仍有历史快照将自动递补最新一条，否则清除 K 线估值线）"
+                                : "删除此条估值快照"
+                            }
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>

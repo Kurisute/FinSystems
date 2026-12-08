@@ -287,3 +287,43 @@ def test_user_settings_channels_and_notifications(monkeypatch: Any) -> None:
 
         # Restore defaults so local dev DB stays clean
         sqlite_store.reset_user_settings()
+
+
+def test_custom_watchlist_groups_crud() -> None:
+    with TestClient(app) as client:
+        # 1. Initial seeded groups exist on /api/market/watchlist
+        r_wl = client.get("/api/market/watchlist")
+        assert r_wl.status_code == 200
+        groups = r_wl.json()["groups"]
+        assert len(groups) >= 4
+
+        # 2. Create a custom empty group
+        r_create = client.post("/api/market/groups", json={"name": "AI算力观察", "color": "purple"})
+        assert r_create.status_code == 200
+        assert any(g["name"] == "AI算力观察" for g in r_create.json()["groups"])
+
+        # 3. Assign a stock to multiple groups simultaneously
+        r_assign = client.put(
+            "/api/market/watchlist/00700.HK/groups",
+            json={"groups": ["港股科技", "AI算力观察"]},
+        )
+        assert r_assign.status_code == 200
+        assert "AI算力观察" in r_assign.json()["item"]["groups"]
+        assert "港股科技" in r_assign.json()["item"]["groups"]
+
+        # 4. Rename the custom group and verify membership updates atomically
+        r_rename = client.put(
+            "/api/market/groups/AI算力观察",
+            json={"new_name": "核心重仓池", "color": "emerald"},
+        )
+        assert r_rename.status_code == 200
+        assert any(g["name"] == "核心重仓池" and g["stock_count"] == 1 for g in r_rename.json()["groups"])
+
+        # 5. Delete the custom group safely without losing the stock from watchlist
+        r_del_grp = client.delete("/api/market/groups/核心重仓池")
+        assert r_del_grp.status_code == 200
+        assert not any(g["name"] == "核心重仓池" for g in r_del_grp.json()["groups"])
+
+        r_after = client.get("/api/market/watchlist")
+        tencent = next(it for it in r_after.json()["items"] if it["symbol"] == "00700.HK")
+        assert "港股科技" in tencent["groups"]

@@ -5,8 +5,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from app.backtest.engine import run_backtest
-from app.storage.sqlite_store import sqlite_store
+from app.application.quant_service import quant_service
 
 router = APIRouter(prefix="/api/backtest", tags=["backtest"])
 
@@ -35,14 +34,14 @@ class BacktestRunRequest(BaseModel):
 
 @router.get("/strategies")
 async def get_strategies() -> dict[str, Any]:
-    items = await asyncio.to_thread(sqlite_store.list_strategies)
+    items = await asyncio.to_thread(quant_service.list_strategies)
     return {"strategies": items}
 
 
 @router.post("/strategies")
 async def save_strategy_endpoint(req: StrategySaveRequest) -> dict[str, Any]:
     saved = await asyncio.to_thread(
-        sqlite_store.save_strategy,
+        quant_service.save_strategy,
         name=req.name,
         code=req.code,
         description=req.description,
@@ -54,7 +53,7 @@ async def save_strategy_endpoint(req: StrategySaveRequest) -> dict[str, Any]:
 
 @router.delete("/strategies/{strategy_id}")
 async def delete_strategy_endpoint(strategy_id: str) -> dict[str, Any]:
-    deleted = await asyncio.to_thread(sqlite_store.delete_strategy, strategy_id)
+    deleted = await asyncio.to_thread(quant_service.delete_strategy, strategy_id)
     if not deleted:
         raise HTTPException(status_code=400, detail="内置模板策略不可删除，或指定策略不存在")
     return {"deleted": True, "id": strategy_id}
@@ -63,9 +62,11 @@ async def delete_strategy_endpoint(strategy_id: str) -> dict[str, Any]:
 @router.post("/run")
 async def execute_backtest(req: BacktestRunRequest) -> dict[str, Any]:
     try:
-        res = await asyncio.to_thread(
-            run_backtest,
-            symbol=req.symbol,
+        saved_run = await asyncio.to_thread(
+            quant_service.run_and_record_backtest,
+            strategy_id=req.strategy_id,
+            strategy_name=req.strategy_name,
+            raw_symbol=req.symbol,
             code=req.code,
             params=req.params,
             start_date=req.start_date,
@@ -77,24 +78,10 @@ async def execute_backtest(req: BacktestRunRequest) -> dict[str, Any]:
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"策略运行错误: {exc}") from exc
-
-    saved_run = await asyncio.to_thread(
-        sqlite_store.save_backtest_run,
-        strategy_id=req.strategy_id,
-        strategy_name=req.strategy_name,
-        symbol=res["symbol"],
-        start_date=req.start_date,
-        end_date=req.end_date,
-        initial_cash=req.initial_cash,
-        params=req.params,
-        metrics=res["metrics"],
-        equity_curve=res["equity_curve"],
-        trades=res["trades"],
-    )
     return {"run": saved_run}
 
 
 @router.get("/runs")
 async def get_recent_runs() -> dict[str, Any]:
-    runs = await asyncio.to_thread(sqlite_store.list_backtest_runs, 20)
+    runs = await asyncio.to_thread(quant_service.list_recent_sessions, 20)
     return {"runs": runs}

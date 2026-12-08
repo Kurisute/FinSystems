@@ -33,11 +33,31 @@ export interface IndexQuote {
   low: number;
 }
 
+export type GroupColorId = "indigo" | "emerald" | "amber" | "rose" | "sky" | "purple";
+
+export interface WatchlistGroup {
+  name: string;
+  color: GroupColorId | string;
+  sort_order: number;
+  stock_count: number;
+  created_at?: string;
+}
+
+export interface ActiveValuationAnchor {
+  id: string;
+  intrinsic_value: number | null;
+  target_buy_price: number | null;
+  verdict_label?: string;
+  created_at?: string;
+}
+
 export interface WatchlistItem {
   symbol: string;
   name: string;
   market: "CN" | "HK";
   group_name: string;
+  groups?: string[];
+  active_valuation_id?: string | null;
   target_buy_price: number | null;
   intrinsic_value: number | null;
   notes: string;

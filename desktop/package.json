@@ -1,6 +1,6 @@
 {
   "name": "finsystems-desktop",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "author": "Kurisute",
   "description": "FinSystems Cross-Platform Desktop Client (Windows & macOS) with Embedded Chromium",

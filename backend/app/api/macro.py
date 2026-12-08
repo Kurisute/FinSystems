@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import asyncio
-import uuid
 from typing import Any
+import uuid
 from fastapi import APIRouter
 from pydantic import BaseModel
 
+from app.infrastructure.repositories.duckdb_repos import macro_repo
 from app.providers.macro_provider import macro_service
-from app.storage.duckdb_store import duck_store
 
 router = APIRouter(prefix="/api/macro", tags=["macro"])
 
@@ -53,6 +53,6 @@ async def create_macro_event(req: MacroEventCreateRequest) -> dict[str, Any]:
         req.impact.upper(),
         req.summary,
     )
-    await asyncio.to_thread(duck_store.upsert_macro_events, [row])
-    events = await asyncio.to_thread(duck_store.get_macro_events, None, 30)
+    await asyncio.to_thread(macro_repo.upsert_macro_events, [row])
+    events = await asyncio.to_thread(macro_repo.get_macro_events, None, 30)
     return {"event_id": ev_id, "events": events}
