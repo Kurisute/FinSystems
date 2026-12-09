@@ -95,14 +95,20 @@ def test_end_to_end_api_routes() -> None:
         assert r_k_hk.status_code == 200
         assert len(r_k_hk.json()["bars"]) >= 30
 
-        # 3. Macro overview & release calendar (recent + upcoming)
+        # 3. Macro overview & release calendar (recent + upcoming + SOFR/SHIBOR/2Y)
         r_macro = client.get("/api/macro/overview")
         assert r_macro.status_code == 200
         macro_data = r_macro.json()
         assert "US_FFR" in macro_data["latest"]
+        assert "US_SOFR" in macro_data["latest"]
+        assert "US_EFFR" in macro_data["latest"]
+        assert "US_2Y" in macro_data["latest"]
+        assert "CN_SHIBOR_ON" in macro_data["latest"]
         assert "CN_LPR_1Y" in macro_data["latest"]
         assert "CN_CPI_YOY" in macro_data["latest"]
         assert "CN_PPI_YOY" in macro_data["latest"]
+        assert "us_sofr_effr_spread_bp" in macro_data["derived"]
+        assert "us_10y_2y_spread_bp" in macro_data["derived"]
         cal = macro_data.get("calendar", [])
         assert len(cal) >= 10
         cal_statuses = {item["status"] for item in cal}

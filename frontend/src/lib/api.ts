@@ -136,6 +136,9 @@ export interface MacroOverview {
     us_cn_10y_spread_bp: number;
     cn_cpi_ppi_scissors: number;
     cn_real_rate_approx: number;
+    us_sofr_effr_spread_bp?: number;
+    us_10y_2y_spread_bp?: number;
+    cn_10y_2y_spread_bp?: number;
   };
   series: Record<string, MacroPoint[]>;
   events: MacroEvent[];

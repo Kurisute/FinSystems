@@ -168,7 +168,17 @@ class DuckdbMacroRepository:
                 rows,
             )
 
-    def get_macro_series(self, indicator_id: str | None = None, limit: int = 120) -> list[dict[str, Any]]:
+    def replace_indicator_series(self, indicator_id: str, rows: list[tuple[Any, ...]]) -> None:
+        if not rows:
+            return
+        with self._db.lock:
+            self._db.conn.execute(
+                "DELETE FROM macro_series WHERE indicator_id = ?",
+                [indicator_id],
+            )
+            self.upsert_macro_series(rows)
+
+    def get_macro_series(self, indicator_id: str | None = None, limit: int = 1000) -> list[dict[str, Any]]:
         with self._db.lock:
             if indicator_id:
                 df = self._db.conn.execute(

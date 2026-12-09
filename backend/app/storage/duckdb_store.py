@@ -62,7 +62,10 @@ class DuckDBStore:
     def upsert_macro_series(self, rows: list[tuple[Any, ...]]) -> None:
         self._macro_repo.upsert_macro_series(rows)
 
-    def get_macro_series(self, indicator_id: str | None = None, limit: int = 120) -> list[dict[str, Any]]:
+    def replace_indicator_series(self, indicator_id: str, rows: list[tuple[Any, ...]]) -> None:
+        self._macro_repo.replace_indicator_series(indicator_id, rows)
+
+    def get_macro_series(self, indicator_id: str | None = None, limit: int = 1000) -> list[dict[str, Any]]:
         return self._macro_repo.get_macro_series(indicator_id, limit)
 
     def get_latest_macro_map(self) -> dict[str, dict[str, Any]]:

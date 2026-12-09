@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   CalendarClock,
   CalendarDays,
@@ -13,156 +13,15 @@ import {
   RefreshCw,
   TrendingUp,
 } from "lucide-react";
-import { apiFetch, MacroCalendarItem, MacroOverview, MacroPoint } from "@/lib/api";
-
-function MultiLineMacroSvg({
-  title,
-  subtitle,
-  seriesList,
-}: {
-  title: string;
-  subtitle: string;
-  seriesList: Array<{ label: string; color: string; data: MacroPoint[] }>;
-}) {
-  const wrapRef = useRef<HTMLDivElement | null>(null);
-  const [dims, setDims] = useState({ width: 640, height: 250 });
-
-  useEffect(() => {
-    const el = wrapRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver((entries) => {
-      const rect = entries[0]?.contentRect;
-      if (rect && rect.width > 0 && rect.height > 0) {
-        setDims({ width: Math.floor(rect.width), height: Math.floor(rect.height) });
-      }
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  const periods = Array.from(
-    new Set(seriesList.flatMap((s) => s.data.map((d) => d.period)))
-  ).sort();
-
-  const values = seriesList
-    .flatMap((s) => s.data.map((d) => d.actual))
-    .filter((v): v is number => v !== null && !Number.isNaN(v));
-
-  const minV = values.length ? Math.floor(Math.min(...values) - 0.5) : -3;
-  const maxV = values.length ? Math.ceil(Math.max(...values) + 0.5) : 6;
-  const span = Math.max(0.5, maxV - minV);
-
-  const W = dims.width;
-  const H = dims.height;
-  const padL = 46;
-  const padR = 18;
-  const padT = 16;
-  const padB = 26;
-  const plotW = Math.max(100, W - padL - padR);
-  const plotH = Math.max(80, H - padT - padB);
-
-  const xOf = (period: string) => {
-    const idx = periods.indexOf(period);
-    if (periods.length <= 1) return padL + plotW / 2;
-    return padL + (idx / (periods.length - 1)) * plotW;
-  };
-  const yOf = (val: number) => padT + (1 - (val - minV) / span) * plotH;
-
-  return (
-    <div className="flex flex-col rounded-xl border border-slate-800 bg-slate-900/75 p-4">
-      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h3 className="text-sm font-semibold text-slate-100">{title}</h3>
-          <p className="text-xs text-slate-400">{subtitle}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-3 text-xs">
-          {seriesList.map((s) => (
-            <span key={s.label} className="flex items-center gap-1.5 text-slate-300">
-              <span
-                className="inline-block h-2.5 w-2.5 rounded-full"
-                style={{ backgroundColor: s.color }}
-              />
-              {s.label}
-            </span>
-          ))}
-        </div>
-      </div>
-
-      <div ref={wrapRef} className="h-[clamp(220px,28vh,360px)] w-full">
-        <svg width={W} height={H} className="block overflow-visible">
-        {[0, 0.25, 0.5, 0.75, 1].map((t) => {
-          const v = minV + span * (1 - t);
-          const y = padT + t * plotH;
-          return (
-            <g key={t}>
-              <line
-                x1={padL}
-                x2={W - padR}
-                y1={y}
-                y2={y}
-                stroke="rgb(var(--fs-slate-800))"
-                strokeDasharray="3 3"
-              />
-              <text x={padL - 6} y={y + 4} textAnchor="end" className="fill-slate-500 text-[10px]">
-                {v.toFixed(1)}%
-              </text>
-            </g>
-          );
-        })}
-
-        {minV < 0 && maxV > 0 && (
-          <line
-            x1={padL}
-            x2={W - padR}
-            y1={yOf(0)}
-            y2={yOf(0)}
-            stroke="#475569"
-            strokeWidth={1}
-          />
-        )}
-
-        {seriesList.map((s) => {
-          const pts = s.data.filter((d) => d.actual !== null);
-          if (pts.length === 0) return null;
-          const dPath = pts
-            .map((pt, i) => `${i === 0 ? "M" : "L"} ${xOf(pt.period)} ${yOf(pt.actual as number)}`)
-            .join(" ");
-          return (
-            <g key={s.label}>
-              <path d={dPath} fill="none" stroke={s.color} strokeWidth={2.2} />
-              {pts.map((pt) => (
-                <circle
-                  key={`${s.label}-${pt.period}`}
-                  cx={xOf(pt.period)}
-                  cy={yOf(pt.actual as number)}
-                  r={3}
-                  fill={s.color}
-                >
-                  <title>{`${s.label} (${pt.period}): ${pt.actual}%`}</title>
-                </circle>
-              ))}
-            </g>
-          );
-        })}
-
-        {periods
-          .filter((_, idx) => idx === 0 || idx === periods.length - 1 || idx % Math.max(1, Math.floor(periods.length / 5)) === 0)
-          .map((p) => (
-            <text
-              key={p}
-              x={xOf(p)}
-              y={H - 6}
-              textAnchor="middle"
-              className="fill-slate-500 text-[10px]"
-            >
-              {p}
-            </text>
-          ))}
-        </svg>
-      </div>
-    </div>
-  );
-}
+import { apiFetch, MacroCalendarItem, MacroOverview } from "@/lib/api";
+import {
+  DEFAULT_INFLATION_CHART_IDS,
+  DEFAULT_RATE_CHART_IDS,
+  MACRO_SERIES_CATALOG,
+  MacroSeriesMeta,
+} from "./macro/catalog";
+import MacroRateDirectory from "./macro/MacroRateDirectory";
+import SelectableMacroChart from "./macro/SelectableMacroChart";
 
 function formatRelativeDays(days: number, status: "released" | "upcoming"): string {
   if (days === 0) return status === "upcoming" ? "今日待发" : "今日已发";
@@ -651,11 +510,44 @@ function MacroCalendarBlock({
     </div>
   );
 }
+const RATE_CHART_STORAGE_KEY = "finsystems_macro_rate_chart_ids";
+const INF_CHART_STORAGE_KEY = "finsystems_macro_inf_chart_ids";
+
+const RATE_CHART_CANDIDATES: MacroSeriesMeta[] = MACRO_SERIES_CATALOG.filter(
+  (m) => m.group !== "INFLATION"
+);
+
+const INFLATION_CHART_CANDIDATES: MacroSeriesMeta[] = [
+  ...MACRO_SERIES_CATALOG.filter((m) => m.group === "INFLATION"),
+  ...MACRO_SERIES_CATALOG.filter((m) =>
+    ["US_SOFR", "US_10Y", "CN_10Y", "CN_LPR_1Y"].includes(m.id)
+  ),
+];
+
+function loadSavedSeriesIds(key: string, fallback: string[]): string[] {
+  if (typeof window === "undefined") return fallback;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.every((x) => typeof x === "string")) {
+      return parsed;
+    }
+  } catch {
+    // ignore localStorage read errors
+  }
+  return fallback;
+}
+
 export default function MacroWorkspace() {
   const [data, setData] = useState<MacroOverview | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [regionFilter, setRegionFilter] = useState<"ALL" | "CN" | "US">("ALL");
   const [showAddForm, setShowAddForm] = useState(false);
+  const [rateChartIds, setRateChartIds] = useState<string[]>(DEFAULT_RATE_CHART_IDS);
+  const [inflationChartIds, setInflationChartIds] = useState<string[]>(
+    DEFAULT_INFLATION_CHART_IDS
+  );
   const [newEvt, setNewEvt] = useState({
     event_date: new Date().toISOString().slice(0, 10),
     region: "CN",
@@ -667,6 +559,50 @@ export default function MacroWorkspace() {
     surprise: "",
     summary: "",
   });
+
+  useEffect(() => {
+    setRateChartIds(loadSavedSeriesIds(RATE_CHART_STORAGE_KEY, DEFAULT_RATE_CHART_IDS));
+    setInflationChartIds(
+      loadSavedSeriesIds(INF_CHART_STORAGE_KEY, DEFAULT_INFLATION_CHART_IDS)
+    );
+  }, []);
+
+  const updateRateChartIds = useCallback((nextIds: string[]) => {
+    setRateChartIds(nextIds);
+    try {
+      window.localStorage.setItem(RATE_CHART_STORAGE_KEY, JSON.stringify(nextIds));
+    } catch {
+      // ignore localStorage quota errors
+    }
+  }, []);
+
+  const updateInflationChartIds = useCallback((nextIds: string[]) => {
+    setInflationChartIds(nextIds);
+    try {
+      window.localStorage.setItem(INF_CHART_STORAGE_KEY, JSON.stringify(nextIds));
+    } catch {
+      // ignore localStorage quota errors
+    }
+  }, []);
+
+  const handleDirectoryToggle = useCallback(
+    (meta: MacroSeriesMeta) => {
+      if (meta.group === "INFLATION") {
+        updateInflationChartIds(
+          inflationChartIds.includes(meta.id)
+            ? inflationChartIds.filter((id) => id !== meta.id)
+            : [...inflationChartIds, meta.id]
+        );
+      } else {
+        updateRateChartIds(
+          rateChartIds.includes(meta.id)
+            ? rateChartIds.filter((id) => id !== meta.id)
+            : [...rateChartIds, meta.id]
+        );
+      }
+    },
+    [inflationChartIds, rateChartIds, updateInflationChartIds, updateRateChartIds]
+  );
 
   const loadMacro = useCallback(async () => {
     const res = await apiFetch<MacroOverview>("/api/macro/overview");
@@ -706,20 +642,48 @@ export default function MacroWorkspace() {
   }
 
   const L = data.latest;
-  const kpis = [
+  const sofrSpread = data.derived.us_sofr_effr_spread_bp;
+  const usTermSpread = data.derived.us_10y_2y_spread_bp;
+  const cnTermSpread = data.derived.cn_10y_2y_spread_bp;
+
+  const kpis: Array<{
+    title: string;
+    tag: string;
+    period?: string;
+    val?: number | null;
+    prev?: number | null;
+    custom?: string;
+    subNote?: string;
+    accentColor?: string;
+  }> = [
+    {
+      title: "美国 SOFR 隔夜担保利率",
+      val: L.US_SOFR?.actual,
+      prev: L.US_SOFR?.previous,
+      period: L.US_SOFR?.period,
+      tag: "美元回购基准",
+      subNote: `EFFR ${L.US_EFFR?.actual ?? "--"}% · 利差 ${
+        sofrSpread !== undefined ? `${sofrSpread > 0 ? "+" : ""}${sofrSpread}bp` : "--"
+      }`,
+      accentColor: "#22d3ee",
+    },
     {
       title: "FOMC 联邦基金利率上限",
       val: L.US_FFR?.actual,
       prev: L.US_FFR?.previous,
       period: L.US_FFR?.period,
-      tag: "US",
+      tag: "US政策上限",
+      accentColor: "#60a5fa",
     },
     {
-      title: "美国 10Y 国债收益率",
-      val: L.US_10Y?.actual,
-      prev: L.US_10Y?.previous,
+      title: "美债 2Y / 10Y 收益率",
+      custom: `${L.US_2Y?.actual ?? "--"}% / ${L.US_10Y?.actual ?? "--"}%`,
       period: L.US_10Y?.period,
-      tag: "港股折现锚",
+      tag: "港股/全球折现锚",
+      subNote: `10Y-2Y 期限利差: ${
+        usTermSpread !== undefined ? `${usTermSpread > 0 ? "+" : ""}${usTermSpread}bp` : "--"
+      }`,
+      accentColor: "#38bdf8",
     },
     {
       title: "美国 CPI 同比",
@@ -727,25 +691,39 @@ export default function MacroWorkspace() {
       prev: L.US_CPI_YOY?.previous,
       period: L.US_CPI_YOY?.period,
       tag: "US通胀",
+      accentColor: "#a855f7",
+    },
+    {
+      title: "中国 SHIBOR 隔夜 / 1W",
+      custom: `${L.CN_SHIBOR_ON?.actual ?? "--"}% / ${L.CN_SHIBOR_1W?.actual ?? "--"}%`,
+      period: L.CN_SHIBOR_ON?.period,
+      tag: "国内银行间资金",
+      subNote: `前值 O/N: ${L.CN_SHIBOR_ON?.previous ?? "--"}%`,
+      accentColor: "#fbbf24",
     },
     {
       title: "中国 1Y / 5Y LPR",
       custom: `${L.CN_LPR_1Y?.actual ?? "--"}% / ${L.CN_LPR_5Y?.actual ?? "--"}%`,
       period: L.CN_LPR_1Y?.period,
-      tag: "国内政策利率",
+      tag: "国内信贷基准",
+      accentColor: "#f59e0b",
     },
     {
-      title: "中国 10Y 国债收益率",
-      val: L.CN_10Y?.actual,
-      prev: L.CN_10Y?.previous,
+      title: "中债 2Y / 10Y 收益率",
+      custom: `${L.CN_2Y?.actual ?? "--"}% / ${L.CN_10Y?.actual ?? "--"}%`,
       period: L.CN_10Y?.period,
       tag: "A股折现锚",
+      subNote: `10Y-2Y 期限利差: ${
+        cnTermSpread !== undefined ? `${cnTermSpread > 0 ? "+" : ""}${cnTermSpread}bp` : "--"
+      }`,
+      accentColor: "#ef4444",
     },
     {
       title: "中国 CPI / PPI 同比",
       custom: `${L.CN_CPI_YOY?.actual ?? "--"}% / ${L.CN_PPI_YOY?.actual ?? "--"}%`,
       period: L.CN_CPI_YOY?.period,
       tag: `剪刀差 ${data.derived.cn_cpi_ppi_scissors > 0 ? "+" : ""}${data.derived.cn_cpi_ppi_scissors}%`,
+      accentColor: "#10b981",
     },
   ];
 
@@ -761,15 +739,41 @@ export default function MacroWorkspace() {
           <Globe2 className="h-5 w-5 text-indigo-400" />
           <div>
             <h2 className="text-sm font-semibold text-white">
-              全球与国内核心宏观定价因子（FOMC · 央行 LPR · 国债锚 · CPI/PPI）
+              全球与国内核心宏观定价因子（SOFR · EFFR · FOMC · SHIBOR · LPR · 国债锚 · CPI/PPI）
             </h2>
-            <p className="text-xs text-slate-400">
-              中美 10Y 利差:{" "}
-              <span className="font-mono text-amber-300">
-                {data.derived.us_cn_10y_spread_bp} bp
-              </span>{" "}
-              · 国内实际利率近似(10Y国债 - CPI):{" "}
-              <span className="font-mono text-sky-300">{data.derived.cn_real_rate_approx}%</span>
+            <p className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
+              <span>
+                SOFR-EFFR 流动性利差:{" "}
+                <span className="font-mono text-cyan-300">
+                  {sofrSpread !== undefined ? `${sofrSpread > 0 ? "+" : ""}${sofrSpread}` : "--"} bp
+                </span>
+              </span>
+              <span>·</span>
+              <span>
+                中美 10Y 利差:{" "}
+                <span className="font-mono text-amber-300">
+                  {data.derived.us_cn_10y_spread_bp} bp
+                </span>
+              </span>
+              <span>·</span>
+              <span>
+                美债 10Y-2Y:{" "}
+                <span className="font-mono text-purple-300">
+                  {usTermSpread !== undefined ? `${usTermSpread > 0 ? "+" : ""}${usTermSpread}` : "--"} bp
+                </span>
+              </span>
+              <span>·</span>
+              <span>
+                中债 10Y-2Y:{" "}
+                <span className="font-mono text-emerald-300">
+                  {cnTermSpread !== undefined ? `${cnTermSpread > 0 ? "+" : ""}${cnTermSpread}` : "--"} bp
+                </span>
+              </span>
+              <span>·</span>
+              <span>
+                国内实际利率近似(10Y-CPI):{" "}
+                <span className="font-mono text-sky-300">{data.derived.cn_real_rate_approx}%</span>
+              </span>
             </p>
           </div>
         </div>
@@ -785,10 +789,10 @@ export default function MacroWorkspace() {
           <button
             onClick={handleSync}
             disabled={syncing}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+            className="keep-white inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
-            {syncing ? "正在从 AKShare/FRED 同步..." : "同步最新宏观序列"}
+            {syncing ? "正在从 NY Fed / AKShare 同步..." : "同步最新宏观序列"}
           </button>
         </div>
       </div>
@@ -859,36 +863,105 @@ export default function MacroWorkspace() {
           />
           <button
             type="submit"
-            className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500"
+            className="keep-white rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500"
           >
             保存入库
           </button>
         </form>
       )}
 
-      {/* KPI Grid */}
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+      {/* KPI Grid (8 core cards including SOFR & SHIBOR) */}
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {kpis.map((card) => (
           <div
             key={card.title}
             className="rounded-xl border border-slate-800 bg-slate-900/70 p-3.5"
           >
             <div className="flex items-center justify-between text-[11px] text-slate-400">
-              <span>{card.tag}</span>
+              <span className="inline-flex items-center gap-1.5">
+                {card.accentColor && (
+                  <span
+                    className="inline-block h-2 w-2 rounded-full"
+                    style={{ backgroundColor: card.accentColor }}
+                  />
+                )}
+                {card.tag}
+              </span>
               <span className="font-mono">{card.period || "--"}</span>
             </div>
             <div className="mt-1 text-xs text-slate-300">{card.title}</div>
-            <div className="mt-1.5 font-mono text-xl font-bold text-white tabular-nums">
+            <div className="mt-1.5 font-mono text-lg font-bold text-white tabular-nums xl:text-xl">
               {card.custom ? card.custom : card.val !== undefined ? `${card.val}%` : "--"}
             </div>
-            {card.prev !== undefined && card.prev !== null && (
-              <div className="mt-1 font-mono text-[11px] text-slate-500">
-                前值: {card.prev}%
-              </div>
+            {card.subNote ? (
+              <div className="mt-1 font-mono text-[11px] text-slate-400">{card.subNote}</div>
+            ) : (
+              card.prev !== undefined &&
+              card.prev !== null && (
+                <div className="mt-1 font-mono text-[11px] text-slate-500">
+                  前值: {card.prev}%
+                </div>
+              )
             )}
           </div>
         ))}
       </div>
+
+      {/* Selectable Multi-Curve Macro Line Charts */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <SelectableMacroChart
+          title="全球与国内货币市场 (SOFR/SHIBOR)、政策利率与国债收益率曲线"
+          subtitle="默认按天(日频)展示交易日高频波动，支持一键切换按周/按月及自由勾选曲线"
+          candidates={RATE_CHART_CANDIDATES}
+          selectedIds={rateChartIds}
+          onChangeSelectedIds={updateRateChartIds}
+          defaultIds={DEFAULT_RATE_CHART_IDS}
+          defaultGranularity="DAY"
+          defaultRange="1Y"
+          presets={[
+            { label: "核心默认", ids: DEFAULT_RATE_CHART_IDS },
+            { label: "美元流动性(SOFR·EFFR·FFR)", ids: ["US_SOFR", "US_EFFR", "US_FFR"] },
+            { label: "美债期限(SOFR·2Y·10Y)", ids: ["US_SOFR", "US_2Y", "US_10Y"] },
+            {
+              label: "国内资金(SHIBOR·LPR·10Y)",
+              ids: ["CN_SHIBOR_ON", "CN_SHIBOR_1W", "CN_LPR_1Y", "CN_LPR_5Y", "CN_2Y", "CN_10Y"],
+            },
+            { label: "中美2Y/10Y国债", ids: ["US_2Y", "US_10Y", "CN_2Y", "CN_10Y"] },
+          ]}
+          seriesMap={data.series}
+          latestMap={data.latest}
+        />
+
+        <SelectableMacroChart
+          title="中美通胀周期与名义利率跨维对比 (CPI · PPI · 可叠加日频利率锚)"
+          subtitle="支持按天/按周/按月在 CPI/PPI 通胀曲线上叠加日频 SOFR、10Y 国债或 LPR"
+          candidates={INFLATION_CHART_CANDIDATES}
+          selectedIds={inflationChartIds}
+          onChangeSelectedIds={updateInflationChartIds}
+          defaultIds={DEFAULT_INFLATION_CHART_IDS}
+          defaultGranularity="WEEK"
+          defaultRange="ALL"
+          presets={[
+            { label: "通胀默认", ids: DEFAULT_INFLATION_CHART_IDS },
+            { label: "美国实际利率(SOFR·10Y vs CPI)", ids: ["US_SOFR", "US_10Y", "US_CPI_YOY"] },
+            {
+              label: "国内实际利率(10Y·LPR vs CPI/PPI)",
+              ids: ["CN_10Y", "CN_LPR_1Y", "CN_CPI_YOY", "CN_PPI_YOY"],
+            },
+          ]}
+          seriesMap={data.series}
+          latestMap={data.latest}
+        />
+      </div>
+
+      {/* Full Macro & Money-Market Rate Directory Table (with Chart Visibility Toggles) */}
+      <MacroRateDirectory
+        latestMap={data.latest}
+        seriesMap={data.series}
+        rateChartSelectedIds={rateChartIds}
+        inflationChartSelectedIds={inflationChartIds}
+        onToggleOnChart={handleDirectoryToggle}
+      />
 
       {/* Macro Release & Rate Decision Calendar Block */}
       <MacroCalendarBlock
@@ -901,29 +974,6 @@ export default function MacroWorkspace() {
           setShowAddForm(true);
         }}
       />
-
-      {/* Macro Comparison Charts */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <MultiLineMacroSvg
-          title="中美政策利率与 10 年期国债无风险利率走廊"
-          subtitle="直接决定港股与 A 股 DCF 估值模型分母端折现率 WACC 中枢"
-          seriesList={[
-            { label: "美联储FFR", color: "#60a5fa", data: data.series.US_FFR || [] },
-            { label: "美债10Y", color: "#38bdf8", data: data.series.US_10Y || [] },
-            { label: "中国1Y LPR", color: "#f59e0b", data: data.series.CN_LPR_1Y || [] },
-            { label: "中债10Y", color: "#ef4444", data: data.series.CN_10Y || [] },
-          ]}
-        />
-        <MultiLineMacroSvg
-          title="中美通胀与工业盈利周期 (CPI & PPI 同比)"
-          subtitle="追踪名义增长复苏与国内工业企业利润率剪刀差"
-          seriesList={[
-            { label: "美国CPI同比", color: "#a855f7", data: data.series.US_CPI_YOY || [] },
-            { label: "中国CPI同比", color: "#f97316", data: data.series.CN_CPI_YOY || [] },
-            { label: "中国PPI同比", color: "#10b981", data: data.series.CN_PPI_YOY || [] },
-          ]}
-        />
-      </div>
 
       {/* Policy Decision & Release Timeline */}
       <div className="rounded-xl border border-slate-800 bg-slate-900/75 p-4">
@@ -947,7 +997,7 @@ export default function MacroWorkspace() {
                 onClick={() => setRegionFilter(k)}
                 className={`rounded-md px-3 py-1 ${
                   regionFilter === k
-                    ? "bg-indigo-600 font-medium text-white"
+                    ? "keep-white bg-indigo-600 font-medium text-white"
                     : "text-slate-400 hover:text-slate-200"
                 }`}
               >
